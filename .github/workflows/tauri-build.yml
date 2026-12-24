@@ -54,10 +54,40 @@ jobs:
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           npm run tauri -- android init --ci --skip-targets-install
 
-      - name: Build APK (debug)
+      - name: Setup Android signing
+        run: |
+          cd src-tauri/gen/android
+          printf 'keyAlias=%s\n' "${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
+          printf 'storePassword=%s\n' "${{ secrets.ANDROID_STORE_PASSWORD }}" >> keystore.properties
+          printf 'keyPassword=%s\n' "${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties
+          base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > "$RUNNER_TEMP/shubhu-release.keystore"
+          printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
+          cat >> app/build.gradle.kts <<'EOF'
+
+          android {
+              signingConfigs {
+                  create("release") {
+                      val keystorePropertiesFile = rootProject.file("keystore.properties")
+                      val keystoreProperties = java.util.Properties()
+                      keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+                      storeFile = file(keystoreProperties.getProperty("storeFile"))
+                      storePassword = keystoreProperties.getProperty("storePassword")
+                      keyAlias = keystoreProperties.getProperty("keyAlias")
+                      keyPassword = keystoreProperties.getProperty("keyPassword")
+                  }
+              }
+              buildTypes {
+                  getByName("release") {
+                      signingConfig = signingConfigs.getByName("release")
+                  }
+              }
+          }
+          EOF
+
+      - name: Build APK (release, signed)
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
-          npm run tauri -- android build --apk --debug --target aarch64 armv7
+          npm run tauri -- android build --apk --target aarch64 armv7
 
       - uses: actions/upload-artifact@v4
         with:
