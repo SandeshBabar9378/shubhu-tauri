@@ -7,6 +7,8 @@ on:
     paths:
       - "src-tauri/**"
       - ".github/workflows/tauri-build.yml"
+      - "package.json"
+      - "package-lock.json"
 
 jobs:
   android-apk:
@@ -35,9 +37,6 @@ jobs:
           "$SDKMANAGER" "platform-tools" "platforms;android-36" "ndk;29.0.13846066"
           "$SDKMANAGER" "build-tools;36.0.0" || true
 
-      - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@2.11.5
-
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -47,15 +46,18 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
 
+      - name: Install Tauri CLI
+        run: npm ci
+
       - name: Init Android project
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
-          tauri android init --ci --skip-targets-install
+          npm run tauri -- android init --ci --skip-targets-install
 
       - name: Build APK (debug)
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
-          tauri android build --apk --debug --target aarch64 armv7
+          npm run tauri -- android build --apk --debug --target aarch64 armv7
 
       - uses: actions/upload-artifact@v4
         with:
@@ -73,17 +75,17 @@ jobs:
         with:
           node-version: lts/*
 
-      - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@2.11.5
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
 
+      - name: Install Tauri CLI
+        run: npm ci
+
       - name: Build Windows app
-        run: tauri build
+        run: npm run tauri -- build
 
       - uses: actions/upload-artifact@v4
         with:
