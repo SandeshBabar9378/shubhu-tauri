@@ -32,11 +32,11 @@ jobs:
           fi
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-37" "ndk;29.0.13846066"
-          "$SDKMANAGER" "build-tools;37.0.0" || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "ndk;29.0.13846066"
+          "$SDKMANAGER" "build-tools;36.0.0" || true
 
       - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@2.13.1
+        run: npm install -g @tauri-apps/cli@2.11.5
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -74,7 +74,7 @@ jobs:
           node-version: lts/*
 
       - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@2.13.1
+        run: npm install -g @tauri-apps/cli@2.11.5
 
       - uses: dtolnay/rust-toolchain@stable
 
