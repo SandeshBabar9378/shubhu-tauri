@@ -115,7 +115,7 @@ jobs:
           }
           """
           if "LibraryExtension" not in text:
-              root_gradle.write_text(text.rstrip() + "\\n" + snippet)
+              root_gradle.write_text(text.rstrip() + chr(10) + snippet)
           print("Patched root build.gradle.kts for plugin compileSdk 37")
           PY
           printf 'keyAlias=%s\n' "${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
