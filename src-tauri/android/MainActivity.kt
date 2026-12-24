@@ -3,12 +3,29 @@ package com.shubhu.music
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  private var shubhuWebView: WebView? = null
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    shubhuWebView = webView
+  }
+
+  override fun onPause() {
+    super.onPause()
+    // WryActivity pauses WebView timers when the activity pauses. The native
+    // Media3 player keeps playing in the background, and the web layer must
+    // keep running too so state polling, song-end auto-advance and the queue
+    // stay alive while minimized or on the lock screen.
+    shubhuWebView?.onResume()
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Shubhu is always dark: keep status/navigation icons light on a dark bar.
     enableEdgeToEdge(
