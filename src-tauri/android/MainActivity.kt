@@ -270,6 +270,16 @@ class ShubhuNativeBridge(private val activity: Activity) {
     ok(state)
   }
 
+  private fun hasMediaSession(): Boolean {
+    // Use reflection because the app module does not compile against media3
+    // classes directly; only the plugin module owns them.
+    return try {
+      NativeAudioRuntime::class.java.getMethod("mediaSession").invoke(NativeAudioRuntime) != null
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
   @JavascriptInterface
   fun diagnostics(): String {
     return try {
@@ -278,7 +288,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
         .put("version", 3)
         .put("sdk", Build.VERSION.SDK_INT)
         .put("notificationPermission", hasNotificationPermission())
-        .put("hasSession", NativeAudioRuntime.mediaSession() != null)
+        .put("hasSession", hasMediaSession())
         .put("wakeLockHeld", wakeLock?.isHeld == true)
         .toString()
     } catch (t: Throwable) {
