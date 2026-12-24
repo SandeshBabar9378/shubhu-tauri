@@ -97,6 +97,27 @@ jobs:
               if "minSdk" in line or "versionCode" in line:
                   print(" ", line.strip())
           PY
+          # The native-audio plugin ships its Android library with compileSdk 34,
+          # while the generated Tauri Android library requires compileSdk 36+.
+          # Raise every Android library subproject (including Cargo plugins) to
+          # the app's compileSdk from the root Gradle script.
+          python3 - <<'PY'
+          from pathlib import Path
+          root_gradle = Path("build.gradle.kts")
+          text = root_gradle.read_text()
+          snippet = """
+          subprojects {
+              afterEvaluate {
+                  extensions.findByType(com.android.build.api.dsl.LibraryExtension::class.java)?.let {
+                      it.compileSdk = 37
+                  }
+              }
+          }
+          """
+          if "LibraryExtension" not in text:
+              root_gradle.write_text(text.rstrip() + "\\n" + snippet)
+          print("Patched root build.gradle.kts for plugin compileSdk 37")
+          PY
           printf 'keyAlias=%s\n' "${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
           printf 'storePassword=%s\n' "${{ secrets.ANDROID_STORE_PASSWORD }}" >> keystore.properties
           printf 'keyPassword=%s\n' "${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties
