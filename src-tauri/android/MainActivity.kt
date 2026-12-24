@@ -2,12 +2,15 @@ package com.shubhu.music
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.util.Base64
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -19,9 +22,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import app.tauri.nativeaudio.NativeAudioRuntime
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class MainActivity : TauriActivity() {
@@ -35,13 +41,30 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(ShubhuNativeBridge(this), "ShubhuNative")
   }
 
+  private fun keepWebViewAlive() {
+    shubhuWebView?.onResume()
+    shubhuWebView?.resumeTimers()
+  }
+
   override fun onPause() {
     super.onPause()
     // WryActivity pauses WebView timers when the activity pauses. The native
     // Media3 player keeps playing in the background, and the web layer must
     // keep running too so state polling, song-end auto-advance and the queue
     // stay alive while minimized or on the lock screen.
-    shubhuWebView?.onResume()
+    keepWebViewAlive()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    // Same keep-alive after the activity is fully hidden (screen off / app
+    // switched), so background playback and queue auto-advance keep working.
+    keepWebViewAlive()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    keepWebViewAlive()
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,9 +97,11 @@ class MainActivity : TauriActivity() {
  * Small synchronous bridge exposed to the remote web app as window.ShubhuNative.
  * It calls the Media3 runtime from the native-audio plugin directly and
  * resolves audio URLs with the phone's network (no CORS, no datacenter bot check).
+ * It also downloads audio files on the phone itself for offline storage.
  */
 class ShubhuNativeBridge(private val activity: Activity) {
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val appContext: Context get() = activity.applicationContext
 
   private data class StreamPick(
     val url: String,
@@ -85,6 +110,22 @@ class ShubhuNativeBridge(private val activity: Activity) {
     val itag: Int,
   )
 
+  private class DownloadState {
+    @Volatile var status: String = "running"
+    @Volatile var loaded: Long = 0L
+    @Volatile var total: Long = 0L
+    @Volatile var mimeType: String = "audio/mp4"
+    @Volatile var error: String? = null
+    @Volatile var cancelled: Boolean = false
+    @Volatile var file: File? = null
+    @Volatile var connection: HttpURLConnection? = null
+  }
+
+  private val downloads = ConcurrentHashMap<String, DownloadState>()
+  private val downloadPool = Executors.newFixedThreadPool(2)
+
+  @Volatile private var wakeLock: PowerManager.WakeLock? = null
+
   private fun ok(state: JSONObject): String =
     JSONObject().put("ok", true).put("state", state).toString()
 
@@ -92,7 +133,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     JSONObject().put("ok", false).put("error", message).toString()
 
   private fun stateJson(): JSONObject {
-    val s = NativeAudioRuntime.getState(activity.applicationContext)
+    val s = NativeAudioRuntime.getState(appContext)
     val obj = JSONObject()
       .put("status", s.status)
       .put("currentTime", s.currentTime)
@@ -127,23 +168,54 @@ class ShubhuNativeBridge(private val activity: Activity) {
     return result
   }
 
+  private fun hasNotificationPermission(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) ==
+      PackageManager.PERMISSION_GRANTED
+  }
+
+  private fun requestNotificationPermission() {
+    if (hasNotificationPermission()) return
+    try {
+      ActivityCompat.requestPermissions(
+        activity,
+        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+        9513,
+      )
+    } catch (_: Throwable) {
+      // Permission dialog is best effort; playback still works without it.
+    }
+  }
+
+  private fun acquireWakeLock() {
+    try {
+      var lock = wakeLock
+      if (lock == null) {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "shubhu:playback").apply {
+          setReferenceCounted(false)
+        }
+        wakeLock = lock
+      }
+      lock.acquire(6 * 60 * 60 * 1000L)
+    } catch (_: Throwable) {
+      // Wake lock is best effort; ExoPlayer keeps its own wake mode too.
+    }
+  }
+
+  private fun releaseWakeLock() {
+    try {
+      val lock = wakeLock
+      if (lock != null && lock.isHeld) lock.release()
+    } catch (_: Throwable) {
+      // ignore
+    }
+  }
+
   @JavascriptInterface
   fun initialize(): String = onMain {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) !=
-      PackageManager.PERMISSION_GRANTED
-    ) {
-      try {
-        ActivityCompat.requestPermissions(
-          activity,
-          arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-          9513,
-        )
-      } catch (_: Throwable) {
-        // Permission dialog is best effort; playback still works without it.
-      }
-    }
-    NativeAudioRuntime.initialize(activity.applicationContext)
+    requestNotificationPermission()
+    NativeAudioRuntime.initialize(appContext)
     ok(stateJson())
   }
 
@@ -153,26 +225,29 @@ class ShubhuNativeBridge(private val activity: Activity) {
     if (clean.isEmpty()) {
       return@onMain fail("src is required")
     }
-    NativeAudioRuntime.setSource(activity.applicationContext, clean, null, title, artist, artworkUrl)
+    NativeAudioRuntime.setSource(appContext, clean, null, title, artist, artworkUrl)
     ok(stateJson())
   }
 
   @JavascriptInterface
   fun play(): String = onMain {
-    NativeAudioRuntime.play(activity.applicationContext)
+    requestNotificationPermission()
+    NativeAudioRuntime.play(appContext)
+    acquireWakeLock()
     ok(stateJson())
   }
 
   @JavascriptInterface
   fun pause(): String = onMain {
-    NativeAudioRuntime.pause(activity.applicationContext)
+    NativeAudioRuntime.pause(appContext)
+    releaseWakeLock()
     ok(stateJson())
   }
 
   @JavascriptInterface
   fun seekTo(position: Double): String = onMain {
     if (position.isFinite()) {
-      NativeAudioRuntime.seekTo(activity.applicationContext, position)
+      NativeAudioRuntime.seekTo(appContext, position)
     }
     ok(stateJson())
   }
@@ -180,13 +255,56 @@ class ShubhuNativeBridge(private val activity: Activity) {
   @JavascriptInterface
   fun setRate(rate: Double): String = onMain {
     if (rate.isFinite() && rate > 0.0) {
-      NativeAudioRuntime.setRate(activity.applicationContext, rate)
+      NativeAudioRuntime.setRate(appContext, rate)
     }
     ok(stateJson())
   }
 
   @JavascriptInterface
-  fun getState(): String = onMain { ok(stateJson()) }
+  fun getState(): String = onMain {
+    val state = stateJson()
+    // Release the wake lock when playback reached a terminal state so it does
+    // not stay held after the queue ends.
+    val status = state.optString("status")
+    if (status == "ended" || status == "error" || status == "idle") releaseWakeLock()
+    ok(state)
+  }
+
+  @JavascriptInterface
+  fun diagnostics(): String {
+    return try {
+      JSONObject()
+        .put("ok", true)
+        .put("version", 3)
+        .put("sdk", Build.VERSION.SDK_INT)
+        .put("notificationPermission", hasNotificationPermission())
+        .put("hasSession", NativeAudioRuntime.mediaSession() != null)
+        .put("wakeLockHeld", wakeLock?.isHeld == true)
+        .toString()
+    } catch (t: Throwable) {
+      fail(t.message ?: "diagnostics failed")
+    }
+  }
+
+  @JavascriptInterface
+  fun openNotificationSettings(): String {
+    return try {
+      val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+          .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName)
+      } else {
+        android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+          .setData(android.net.Uri.parse("package:${activity.packageName}"))
+      }
+      intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+      activity.startActivity(intent)
+      JSONObject().put("ok", true).toString()
+    } catch (t: Throwable) {
+      fail(t.message ?: "Could not open notification settings")
+    }
+  }
+
+  // ── Stream resolution (phone IP) ──────────────────────────────────────────
 
   @JavascriptInterface
   fun resolveStream(videoId: String?, quality: String?): String {
@@ -194,10 +312,21 @@ class ShubhuNativeBridge(private val activity: Activity) {
     if (id.length != 11) {
       return fail("Invalid videoId")
     }
-    return lookupStream(id, quality ?: "medium")
+    return try {
+      val pick = resolveAudio(id, quality ?: "medium")
+      JSONObject()
+        .put("ok", true)
+        .put("streamUrl", pick.url)
+        .put("mimeType", pick.mimeType)
+        .put("bitrate", pick.bitrate)
+        .put("itag", pick.itag)
+        .toString()
+    } catch (t: Throwable) {
+      fail(t.message ?: "YouTube did not provide a playable audio stream.")
+    }
   }
 
-  private fun lookupStream(videoId: String, quality: String): String {
+  private fun resolveAudio(videoId: String, quality: String): StreamPick {
     val androidUa = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
     val clients = listOf(
       Triple("3", "20.10.38", androidUa) to JSONObject().put(
@@ -304,19 +433,187 @@ class ShubhuNativeBridge(private val activity: Activity) {
             }
           }
         }
-        return JSONObject()
-          .put("ok", true)
-          .put("streamUrl", pick.url)
-          .put("mimeType", pick.mimeType)
-          .put("bitrate", pick.bitrate)
-          .put("itag", pick.itag)
-          .toString()
+        return pick
       } catch (t: Throwable) {
         lastReason = t.message ?: "Could not resolve the audio stream."
       } finally {
         conn?.disconnect()
       }
     }
-    return fail(lastReason)
+    throw Exception(lastReason)
+  }
+
+  // ── On-device downloads ───────────────────────────────────────────────────
+
+  @JavascriptInterface
+  fun startDownload(jobId: String?, videoId: String?, quality: String?): String {
+    val id = jobId?.trim().orEmpty()
+    val video = videoId?.trim().orEmpty()
+    if (id.isEmpty() || id.length > 120) return fail("Invalid download job id")
+    if (video.length != 11) return fail("Invalid videoId")
+    val safeId = id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+    val existing = downloads[safeId]
+    if (existing != null && existing.status == "running") {
+      return JSONObject().put("ok", true).put("status", "running").toString()
+    }
+    val state = DownloadState()
+    downloads[safeId] = state
+    val q = quality ?: "medium"
+    downloadPool.execute { runDownload(safeId, video, q, state) }
+    return JSONObject().put("ok", true).put("status", "running").toString()
+  }
+
+  @JavascriptInterface
+  fun getDownloadState(jobId: String?): String {
+    val id = jobId?.trim().orEmpty()
+    val state = downloads[id] ?: return fail("Unknown download job")
+    return JSONObject()
+      .put("ok", true)
+      .put("status", state.status)
+      .put("loaded", state.loaded)
+      .put("total", state.total)
+      .put("mimeType", state.mimeType)
+      .apply { if (!state.error.isNullOrBlank()) put("error", state.error) }
+      .toString()
+  }
+
+  @JavascriptInterface
+  fun readDownloadChunk(jobId: String?, offset: Double, length: Int): String {
+    val id = jobId?.trim().orEmpty()
+    val state = downloads[id] ?: return fail("Unknown download job")
+    val file = state.file ?: return fail("Download file is not ready")
+    if (!file.exists()) return fail("Download file is missing")
+    val start = if (offset.isFinite() && offset > 0) offset.toLong() else 0L
+    val max = if (length in 1..1048576) length else 524288
+    return try {
+      java.io.RandomAccessFile(file, "r").use { raf ->
+        if (start >= raf.length()) {
+          return JSONObject().put("ok", true).put("data", "").put("eof", true).toString()
+        }
+        raf.seek(start)
+        val remaining = (raf.length() - start).coerceAtMost(max.toLong()).toInt()
+        val buf = ByteArray(remaining)
+        var read = 0
+        while (read < remaining) {
+          val n = raf.read(buf, read, remaining - read)
+          if (n < 0) break
+          read += n
+        }
+        val bytes = if (read == remaining) buf else buf.copyOf(read)
+        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        JSONObject()
+          .put("ok", true)
+          .put("data", encoded)
+          .put("eof", start + read >= raf.length())
+          .toString()
+      }
+    } catch (t: Throwable) {
+      fail(t.message ?: "Could not read the download file")
+    }
+  }
+
+  @JavascriptInterface
+  fun finishDownload(jobId: String?): String {
+    val id = jobId?.trim().orEmpty()
+    val state = downloads.remove(id) ?: return JSONObject().put("ok", true).toString()
+    state.cancelled = true
+    if (state.status == "running" || state.status == "done") state.status = "done"
+    runCatching { state.connection?.disconnect() }
+    runCatching { state.file?.delete() }
+    state.file = null
+    return JSONObject().put("ok", true).toString()
+  }
+
+  @JavascriptInterface
+  fun cancelDownload(jobId: String?): String {
+    val id = jobId?.trim().orEmpty()
+    val state = downloads[id] ?: return JSONObject().put("ok", true).toString()
+    state.cancelled = true
+    if (state.status == "running") state.status = "cancelled"
+    runCatching { state.connection?.disconnect() }
+    return JSONObject().put("ok", true).toString()
+  }
+
+  private fun runDownload(safeId: String, videoId: String, quality: String, state: DownloadState) {
+    try {
+      val pick = resolveAudio(videoId, quality)
+      state.mimeType = pick.mimeType
+      if (state.cancelled) {
+        state.status = "cancelled"
+        return
+      }
+      val dir = File(appContext.cacheDir, "shubhu-downloads").apply { mkdirs() }
+      // Clean up old temp files from interrupted downloads.
+      runCatching {
+        val cutoff = System.currentTimeMillis() - 12 * 60 * 60 * 1000L
+        dir.listFiles()?.forEach { f ->
+          if (f.isFile && f.lastModified() < cutoff && f.name != "$safeId.bin") f.delete()
+        }
+      }
+      val file = File(dir, "$safeId.bin")
+      file.delete()
+      state.file = file
+
+      val connection = URL(pick.url).openConnection() as HttpURLConnection
+      state.connection = connection
+      connection.requestMethod = "GET"
+      connection.connectTimeout = 15000
+      connection.readTimeout = 20000
+      connection.instanceFollowRedirects = true
+      connection.setRequestProperty(
+        "User-Agent",
+        "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+      )
+      connection.setRequestProperty("Range", "bytes=0-")
+
+      try {
+        val code = connection.responseCode
+        if (code !in 200..299) {
+          state.error = "The audio source refused the download (HTTP $code)."
+          state.status = "error"
+          return
+        }
+        val length = connection.contentLengthLong
+        if (length > 0) state.total = length
+
+        connection.inputStream.use { input ->
+          file.outputStream().use { out ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+              if (state.cancelled) {
+                state.status = "cancelled"
+                return
+              }
+              val read = input.read(buffer)
+              if (read < 0) break
+              if (read == 0) continue
+              out.write(buffer, 0, read)
+              state.loaded += read
+            }
+          }
+        }
+
+        if (state.cancelled) {
+          state.status = "cancelled"
+          return
+        }
+        if (state.loaded < 1024L) {
+          state.error = "The audio source returned an empty file."
+          state.status = "error"
+          return
+        }
+        state.status = "done"
+      } finally {
+        runCatching { connection.disconnect() }
+        state.connection = null
+      }
+    } catch (t: Throwable) {
+      if (state.cancelled) {
+        state.status = "cancelled"
+      } else {
+        state.error = t.message ?: "Download failed"
+        state.status = "error"
+      }
+    }
   }
 }
