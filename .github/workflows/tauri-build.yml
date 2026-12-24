@@ -54,9 +54,49 @@ jobs:
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           npm run tauri -- android init --ci --skip-targets-install
 
+      - name: Patch Android MainActivity (system bar insets)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          source = Path("src-tauri/android/MainActivity.kt")
+          matches = list(
+              Path("src-tauri/gen/android/app/src/main/java").glob("**/MainActivity.kt")
+          )
+          if not matches:
+              raise SystemExit("Generated MainActivity.kt not found")
+          target = matches[0]
+          package_line = next(
+              line for line in target.read_text().splitlines()
+              if line.startswith("package ")
+          )
+          lines = [
+              package_line if line.startswith("package ") else line
+              for line in source.read_text().splitlines()
+          ]
+          target.write_text("\n".join(lines) + "\n")
+          print(f"Patched {target} ({package_line})")
+          PY
+
       - name: Setup Android signing
         run: |
           cd src-tauri/gen/android
+          # The native Media3 audio plugin requires Android 8.0 (API 26).
+          # tauri.conf.json sets this too; enforce it here in case the
+          # generated template kept its API 24 default.
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          gradle = Path("app/build.gradle.kts")
+          text = gradle.read_text()
+          text = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 26", text)
+          text = re.sub(r"versionCode\s*=\s*\d+", "versionCode = 2000", text)
+          gradle.write_text(text)
+          print("Patched Android build config:")
+          for line in text.splitlines():
+              if "minSdk" in line or "versionCode" in line:
+                  print(" ", line.strip())
+          PY
           printf 'keyAlias=%s\n' "${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
           printf 'storePassword=%s\n' "${{ secrets.ANDROID_STORE_PASSWORD }}" >> keystore.properties
           printf 'keyPassword=%s\n' "${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties

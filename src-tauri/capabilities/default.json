@@ -1,7 +1,22 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the Shubhu window",
+  "description": "Default capability for the Shubhu window, including the remote web frontend",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "remote": {
+    "urls": [
+      "https://s-rust-rho.vercel.app",
+      "https://s-rust-rho.vercel.app/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "native-audio:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "https://www.youtube.com/*" }
+      ]
+    }
+  ]
 }
