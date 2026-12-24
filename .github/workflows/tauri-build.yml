@@ -68,7 +68,7 @@ jobs:
               signingConfigs {
                   create("release") {
                       val keystorePropertiesFile = rootProject.file("keystore.properties")
-                      val keystoreProperties = java.util.Properties()
+                      val keystoreProperties = Properties()
                       keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
                       storeFile = file(keystoreProperties.getProperty("storeFile"))
                       storePassword = keystoreProperties.getProperty("storePassword")
