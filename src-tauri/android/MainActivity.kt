@@ -85,6 +85,7 @@ class MainActivity : TauriActivity() {
     // Direct JS bridge for background audio. It bypasses Tauri IPC/ACL limits
     // and resolves YouTube stream URLs from the phone's own IP address.
     webView.addJavascriptInterface(ShubhuNativeBridge(this), "ShubhuNative")
+    ShubhuPublicStorage.attachWebView(webView)
     Log.i(NATIVE_TAG, "onWebViewCreate: ShubhuNative bridge attached")
   }
 
@@ -141,6 +142,20 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(content)
+
+    // Public Music folder setup via the Storage Access Framework. No
+    // traditional storage permission is requested: Android's own folder
+    // picker grants access to Internal storage/Music, then Shubhu creates
+    // Music/Shubhu/{Playlists,Liked Songs,Downloads,Podcasts}. The one-time
+    // explanation is skipped on later launches if access was already handled.
+    Handler(Looper.getMainLooper()).postDelayed({
+      if (!isFinishing && !isDestroyed) ShubhuPublicStorage.onLaunch(this)
+    }, 1500L)
+  }
+
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    ShubhuPublicStorage.handleActivityResult(this, requestCode, resultCode, data)
   }
 }
 
@@ -1391,6 +1406,25 @@ class ShubhuNativeBridge(private val activity: Activity) {
     } catch (t: Throwable) {
       fail(t.message ?: "Could not open notification settings")
     }
+  }
+
+  // ── Public Music folder (Storage Access Framework) ───────────────────────
+  // No READ/WRITE_EXTERNAL_STORAGE or MANAGE_EXTERNAL_STORAGE permission is
+  // needed. Android's folder picker grants a persistable tree permission for
+  // Internal storage/Music and the app creates its own folders inside it.
+
+  @JavascriptInterface
+  fun publicStorageStatus(): String = try {
+    ShubhuPublicStorage.status(appContext)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not read public storage status")
+  }
+
+  @JavascriptInterface
+  fun requestPublicStorageAccess(): String = try {
+    ShubhuPublicStorage.requestFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not open the Music folder picker")
   }
 
   // ── Stream resolution (phone IP) ─────────────────────────────────────────
