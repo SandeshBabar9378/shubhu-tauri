@@ -194,7 +194,7 @@ jobs:
               implementation("androidx.media3:media3-exoplayer:1.4.1")
               implementation("androidx.media3:media3-session:1.4.1")
               implementation("androidx.media3:media3-datasource:1.4.1")
-              implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
+              implementation("com.github.MetrolistGroup.innertubex:innertubex:8ca9b3a1")
               implementation("io.ktor:ktor-client-okhttp:3.6.2")
               implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
           }
@@ -244,7 +244,7 @@ jobs:
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           echo "--- gen/android/build.gradle.kts before build ---"
           head -16 src-tauri/gen/android/build.gradle.kts
-          (cd src-tauri/gen/android && timeout 180 ./gradlew -q shubhuKgpDiag 2>&1 | grep -E "SHUBHU_KGP|FAILED|error" | head -5 || true)
+          (cd src-tauri/gen/android && timeout 240 ./gradlew -q shubhuKgpDiag --no-configuration-cache 2>&1 | grep -E "SHUBHU_KGP|What went wrong|Could not|error|Exception|FAILED" | head -8 || true)
           npm run tauri -- android build --apk --target aarch64 armv7
 
       - uses: actions/upload-artifact@v4
