@@ -90,7 +90,7 @@ jobs:
           gradle = Path("app/build.gradle.kts")
           text = gradle.read_text()
           text = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 26", text)
-          text = re.sub(r"versionCode\s*=\s*\d+", "versionCode = 2100", text)
+          text = re.sub(r"versionCode\s*=\s*\d+", "versionCode = 2200", text)
           gradle.write_text(text)
           print("Patched Android build config:")
           for line in text.splitlines():

@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Base64
+import android.util.Log
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -30,6 +31,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+private const val NATIVE_TAG = "ShubhuNative"
+
 class MainActivity : TauriActivity() {
   private var shubhuWebView: WebView? = null
 
@@ -39,6 +42,7 @@ class MainActivity : TauriActivity() {
     // Direct JS bridge for background audio. It bypasses Tauri IPC/ACL limits
     // and resolves YouTube stream URLs from the phone's own IP address.
     webView.addJavascriptInterface(ShubhuNativeBridge(this), "ShubhuNative")
+    Log.i(NATIVE_TAG, "onWebViewCreate: ShubhuNative bridge attached")
   }
 
   private fun keepWebViewAlive() {
@@ -68,6 +72,9 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Allow chrome://inspect over USB (adb) so the WebView state can be
+    // inspected while debugging the app on a real device.
+    WebView.setWebContentsDebuggingEnabled(true)
     // Shubhu is always dark: keep status/navigation icons light on a dark bar.
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -214,6 +221,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
 
   @JavascriptInterface
   fun initialize(): String = onMain {
+    Log.i(NATIVE_TAG, "initialize() called")
     requestNotificationPermission()
     NativeAudioRuntime.initialize(appContext)
     ok(stateJson())
@@ -231,6 +239,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
 
   @JavascriptInterface
   fun play(): String = onMain {
+    Log.i(NATIVE_TAG, "play() called")
     requestNotificationPermission()
     NativeAudioRuntime.play(appContext)
     acquireWakeLock()
@@ -323,7 +332,12 @@ class ShubhuNativeBridge(private val activity: Activity) {
       return fail("Invalid videoId")
     }
     return try {
+      val t0 = System.currentTimeMillis()
       val pick = resolveAudio(id, quality ?: "medium")
+      Log.i(
+        NATIVE_TAG,
+        "resolveStream ok video=$id quality=${quality ?: "medium"} itag=${pick.itag} mime=${pick.mimeType} ms=${System.currentTimeMillis() - t0} host=${runCatching { URL(pick.url).host }.getOrDefault("?")}",
+      )
       JSONObject()
         .put("ok", true)
         .put("streamUrl", pick.url)
@@ -332,8 +346,62 @@ class ShubhuNativeBridge(private val activity: Activity) {
         .put("itag", pick.itag)
         .toString()
     } catch (t: Throwable) {
+      Log.w(NATIVE_TAG, "resolveStream failed video=$id: ${t.message ?: t.toString()}")
       fail(t.message ?: "YouTube did not provide a playable audio stream.")
     }
+  }
+
+  /**
+   * On-device diagnostic used from chrome://inspect: resolves a video on the
+   * phone network and fetches the first bytes of the chosen audio URL so the
+   * real HTTP status is visible in logcat/console.
+   */
+  @JavascriptInterface
+  fun selfTest(videoId: String?, quality: String?): String {
+    val id = videoId?.trim().orEmpty()
+    val out = JSONObject().put("bridge", true).put("sdk", Build.VERSION.SDK_INT)
+    if (id.length != 11) return out.put("ok", false).put("error", "Invalid videoId").toString()
+    val q = quality ?: "medium"
+    val t0 = System.currentTimeMillis()
+    try {
+      val pick = resolveAudio(id, q)
+      out.put("resolveMs", System.currentTimeMillis() - t0)
+      out.put("itag", pick.itag)
+      out.put("mimeType", pick.mimeType)
+      out.put("bitrate", pick.bitrate)
+      out.put("url", pick.url)
+      var conn: HttpURLConnection? = null
+      try {
+        val c = URL(pick.url).openConnection() as HttpURLConnection
+        conn = c
+        c.connectTimeout = 15000
+        c.readTimeout = 15000
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", "ExoPlayerLib/1.4.1 (Linux; Android 10)")
+        c.setRequestProperty("Range", "bytes=0-4095")
+        val code = c.responseCode
+        out.put("fetchCode", code)
+        out.put("finalHost", c.url.host)
+        out.put("contentType", c.contentType ?: "")
+        if (code in 200..299) {
+          val buf = ByteArray(4096)
+          val read = c.inputStream.use { it.read(buf) }
+          out.put("readBytes", read)
+        } else {
+          val text = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(300)
+          out.put("errorBody", text)
+        }
+      } catch (t: Throwable) {
+        out.put("fetchError", t.message ?: t.toString())
+      } finally {
+        runCatching { conn?.disconnect() }
+      }
+    } catch (t: Throwable) {
+      out.put("resolveError", t.message ?: t.toString())
+    }
+    val text = out.put("ok", true).toString()
+    Log.i(NATIVE_TAG, "selfTest $text")
+    return text
   }
 
   private fun resolveAudio(videoId: String, quality: String): StreamPick {
