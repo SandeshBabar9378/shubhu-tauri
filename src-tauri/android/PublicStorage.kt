@@ -252,7 +252,8 @@ object ShubhuPublicStorage {
             "inside your phone's public Music folder so you can open them in File Manager.\n\n" +
             "Android does not need a storage permission for this. On the next screen open " +
             "Internal storage > Music and tap \"Use this folder\", then allow access. " +
-            "Existing files are never changed or deleted.",
+            "If this phone's picker will not select the Music folder itself, choose " +
+            "Music/Shubhu instead. Existing files are never changed or deleted.",
         )
         .setPositiveButton("Open Music folder") { _, _ ->
           dialogShowing = false
@@ -342,8 +343,8 @@ object ShubhuPublicStorage {
       return true
     }
 
-    val uri = data?.data
-    if (uri == null) {
+    val uri = if (data == null) null else data.data
+    if (data == null || uri == null) {
       publishNonReady(ctx, STATUS_DENIED, "Android did not return access to the selected folder.")
       return true
     }
@@ -376,7 +377,7 @@ object ShubhuPublicStorage {
       publishNonReady(
         ctx,
         STATUS_INVALID_LOCATION,
-        "Please choose the Music folder in Internal storage. Nothing was created or changed.",
+        "Please choose Internal storage > Music (or Music/Shubhu). Nothing was created or changed.",
       )
       return true
     }
@@ -387,8 +388,26 @@ object ShubhuPublicStorage {
     worker.execute {
       val json = ensureAndStore(ctx)
       publish(ctx, json)
+      if (json.optBoolean("ok")) {
+        showToast(activity, json.optString("message", "Music/Shubhu is ready."))
+      } else {
+        showToast(activity, json.optString("message", "Could not prepare Music/Shubhu."))
+      }
     }
     return true
+  }
+
+  private fun showToast(activity: Activity, message: String) {
+    if (message.isBlank()) return
+    main.post {
+      runCatching {
+        android.widget.Toast.makeText(
+          activity.applicationContext,
+          message,
+          android.widget.Toast.LENGTH_LONG,
+        ).show()
+      }
+    }
   }
 
   // ── Directory creation (reusable) ───────────────────────────────────────
