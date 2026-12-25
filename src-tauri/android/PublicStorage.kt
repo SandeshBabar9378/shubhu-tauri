@@ -252,8 +252,8 @@ object ShubhuPublicStorage {
             "inside your phone's public Music folder so you can open them in File Manager.\n\n" +
             "Android does not need a storage permission for this. On the next screen open " +
             "Internal storage > Music and tap \"Use this folder\", then allow access. " +
-            "If this phone's picker will not select the Music folder itself, choose " +
-            "Music/Shubhu instead. Existing files are never changed or deleted.",
+            "If Music/Shubhu already exists and the picker will not select Music itself, " +
+            "choose Music/Shubhu instead. Existing files are never changed or deleted.",
         )
         .setPositiveButton("Open Music folder") { _, _ ->
           dialogShowing = false
@@ -374,11 +374,9 @@ object ShubhuPublicStorage {
     }
     if (treeDocId == null || classifyMusicTree(treeDocId) == MusicTreeKind.INVALID) {
       runCatching { activity.contentResolver.releasePersistableUriPermission(uri, takeFlags) }
-      publishNonReady(
-        ctx,
-        STATUS_INVALID_LOCATION,
-        "Please choose Internal storage > Music (or Music/Shubhu). Nothing was created or changed.",
-      )
+      val msg = "Please choose Internal storage > Music (or Music/Shubhu). Nothing was created or changed."
+      publishNonReady(ctx, STATUS_INVALID_LOCATION, msg)
+      showToast(activity, msg)
       return true
     }
 
