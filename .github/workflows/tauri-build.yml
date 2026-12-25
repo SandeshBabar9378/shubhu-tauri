@@ -168,11 +168,20 @@ jobs:
                   "mavenCentral()",
                   "mavenCentral()" + chr(10) + "        maven { url = uri(\"https://jitpack.io\") }",
               )
+          if "configuration.classpath" not in text:
+              text = text.replace(
+                  "buildscript {",
+                  "buildscript {\n    configurations.classpath { resolutionStrategy.force(\"org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0\") }",
+                  1,
+              )
+          if "shubhuKgpDiag" not in text:
+              text = text.rstrip() + chr(10) + 'tasks.register("shubhuKgpDiag") { doLast { println("SHUBHU_KGP=" + buildscript.configurations.getByName("classpath").resolvedConfiguration.resolvedArtifacts.filter { it.name.contains("kotlin-gradle-plugin") }) } }' + chr(10)
           root_gradle.write_text(text)
           gradle_props = Path("gradle.properties")
           gp = gradle_props.read_text().replace("-Xmx2048m", "-Xmx4096m")
           gradle_props.write_text(gp)
           print("Patched root build.gradle.kts (compileSdk 37, Kotlin 2.5.0, jitpack, 4g heap)")
+          print(root_gradle.read_text()[:520])
           PY
           printf 'keyAlias=%s\n' "${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
           printf 'storePassword=%s\n' "${{ secrets.ANDROID_STORE_PASSWORD }}" >> keystore.properties
@@ -188,6 +197,14 @@ jobs:
               implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
               implementation("io.ktor:ktor-client-okhttp:3.6.2")
               implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+          }
+          EOF
+          cat >> app/build.gradle.kts <<'EOF'
+
+          kotlin {
+              compilerOptions {
+                  freeCompilerArgs.add("-Xskip-metadata-version-check")
+              }
           }
           EOF
           cat >> app/build.gradle.kts <<'EOF'
@@ -211,10 +228,23 @@ jobs:
               }
           }
           EOF
+          cat >> app/proguard-rules.pro <<'EOF'
+
+          # InnerTubeX stream extraction + QuickJS player program + kotlinx.serialization
+          -keep class com.metrolist.innertubex.** { *; }
+          -keep class meow.nyx.quackjs.** { *; }
+          -dontwarn com.metrolist.innertubex.**
+          -dontwarn meow.nyx.quackjs.**
+          -keep class kotlinx.serialization.** { *; }
+          -keepattributes *Annotation*, InnerClasses, Signature, Exceptions, EnclosingMethod
+          EOF
 
       - name: Build APK (release, signed)
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
+          echo "--- gen/android/build.gradle.kts before build ---"
+          head -16 src-tauri/gen/android/build.gradle.kts
+          (cd src-tauri/gen/android && timeout 180 ./gradlew -q shubhuKgpDiag 2>&1 | grep -E "SHUBHU_KGP|FAILED|error" | head -5 || true)
           npm run tauri -- android build --apk --target aarch64 armv7
 
       - uses: actions/upload-artifact@v4
