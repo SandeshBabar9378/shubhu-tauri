@@ -37,8 +37,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -46,6 +51,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
@@ -139,6 +145,565 @@ data class NativePlayerState(
   val error: String? = null,
 )
 
+// ── YouTube stream resolver (OpenTune-style client walk) ─────────────────────
+
+/**
+ * Resolves a YouTube audio stream the way OpenTune v1.2.0's StreamResolver does:
+ *
+ *  1. Mint a visitor id (youtube.com/sw.js_data) and send it on every player
+ *     request. Without one, YouTube hands out links that serve a few bytes and
+ *     then answer 403 to real playback.
+ *  2. Walk device clients (YouTube Music Android, TV, Quest VR, iOS, Android)
+ *     instead of trusting one. The client that last worked is tried first.
+ *  3. Only accept formats that carry a plain `url`, and probe the URL with the
+ *     minting client's own User-Agent/Origin/Referer and a real range request
+ *     before giving it to ExoPlayer.
+ *  4. Remember which URL belongs to which client, so the media fetch (and a
+ *     re-resolve after a refusal) repeats the same headers.
+ */
+object YtResolver {
+  data class YtStream(
+    val url: String,
+    val mimeType: String,
+    val bitrate: Double,
+    val itag: Int,
+    val headers: Map<String, String>,
+    val clientName: String,
+  )
+
+  data class UrlInfo(val videoId: String, val quality: String, val headers: Map<String, String>)
+
+  private data class YtClient(
+    val name: String,
+    val version: String,
+    val clientId: String,
+    val userAgent: String,
+    val origin: String? = null,
+    val osName: String? = null,
+    val osVersion: String? = null,
+    val deviceMake: String? = null,
+    val deviceModel: String? = null,
+    val androidSdk: Int? = null,
+  ) {
+    fun mediaHeaders(): Map<String, String> {
+      val out = LinkedHashMap<String, String>()
+      out["User-Agent"] = userAgent
+      if (origin != null) {
+        out["Origin"] = origin
+        out["Referer"] = "$origin/"
+      }
+      return out
+    }
+  }
+
+  private val ANDROID_MUSIC_UA =
+    "com.google.android.apps.youtube.music/8.39.42 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002) gzip"
+  private val VR_UA =
+    "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+
+  private val CLIENTS = listOf(
+    YtClient(
+      name = "ANDROID_MUSIC", version = "8.39.42", clientId = "21", userAgent = ANDROID_MUSIC_UA,
+      osName = "Android", osVersion = "15", deviceMake = "Google", deviceModel = "Pixel 9 Pro", androidSdk = 35,
+    ),
+    YtClient(
+      name = "TVHTML5", version = "7.20260707.07.00", clientId = "7",
+      userAgent = "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 (KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
+      origin = "https://www.youtube.com",
+    ),
+    YtClient(
+      name = "ANDROID_VR", version = "1.65.10", clientId = "28", userAgent = VR_UA,
+      osName = "Android", osVersion = "12L", deviceMake = "Oculus", deviceModel = "Quest 3", androidSdk = 32,
+    ),
+    YtClient(
+      name = "ANDROID_VR", version = "1.43.32", clientId = "28",
+      userAgent = "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+      osName = "Android", osVersion = "12", deviceMake = "Oculus", deviceModel = "Quest 3", androidSdk = 32,
+    ),
+    YtClient(
+      name = "IOS", version = "21.26.4", clientId = "5",
+      userAgent = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      osName = "iPhone", osVersion = "18.3.2.22D82", deviceMake = "Apple", deviceModel = "iPhone16,2",
+    ),
+    YtClient(
+      name = "IOS", version = "21.29.1", clientId = "5",
+      userAgent = "com.google.ios.youtube/21.29.1 (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)",
+      osName = "iPhone", osVersion = "18.5.22F70", deviceMake = "Apple", deviceModel = "iPhone16,2",
+    ),
+    YtClient(
+      name = "ANDROID", version = "21.26.364", clientId = "3",
+      userAgent = "com.google.android.youtube/21.26.364 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip",
+      osName = "Android", osVersion = "15", deviceMake = "Google", deviceModel = "Pixel 9 Pro", androidSdk = 35,
+    ),
+  )
+
+  private val WEB_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+  private val VISITOR_RE = Regex("Cg[A-Za-z0-9_%-]{40,}")
+
+  const val CHUNK_BYTES = 512L * 1024L
+  private const val PROBE_BYTES = CHUNK_BYTES
+  private const val PROBE_MIN_READ = 16L * 1024L
+  private const val CACHE_TTL_MS = 10 * 60 * 1000L
+
+  private data class CacheEntry(val at: Long, val pick: YtStream)
+  private val cache = ConcurrentHashMap<String, CacheEntry>()
+  private val urlInfo = ConcurrentHashMap<String, UrlInfo>()
+  @Volatile private var visitorData: String? = null
+  @Volatile private var lastClientName: String? = null
+
+  private fun orderedClients(): List<YtClient> {
+    val preferred = lastClientName ?: return CLIENTS
+    return listOfNotNull(CLIENTS.firstOrNull { it.name == preferred }) +
+      CLIENTS.filterNot { it.name == preferred }
+  }
+
+  /** Visitor id for the player request; cached for the process. */
+  @Synchronized
+  private fun ensureVisitorData(): String? {
+    visitorData?.let { return it }
+    var conn: HttpURLConnection? = null
+    try {
+      val c = URL("https://www.youtube.com/sw.js_data").openConnection() as HttpURLConnection
+      conn = c
+      c.connectTimeout = 8000
+      c.readTimeout = 8000
+      c.setRequestProperty("User-Agent", WEB_UA)
+      if (c.responseCode !in 200..299) return null
+      val text = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+      val value = VISITOR_RE.find(text)?.value
+      if (value != null) {
+        visitorData = value
+        Log.i(NATIVE_TAG, "yt visitor id ready (${value.length} chars)")
+      }
+    } catch (t: Throwable) {
+      Log.w(NATIVE_TAG, "yt visitor id failed: ${t.message}")
+    } finally {
+      runCatching { conn?.disconnect() }
+    }
+    return visitorData
+  }
+
+  private fun postPlayer(client: YtClient, videoId: String, visitor: String?): JSONObject {
+    val clientObj = JSONObject()
+      .put("clientName", client.name)
+      .put("clientVersion", client.version)
+      .put("hl", "en")
+      .put("gl", "US")
+    client.osName?.let { clientObj.put("osName", it) }
+    client.osVersion?.let { clientObj.put("osVersion", it) }
+    client.deviceMake?.let { clientObj.put("deviceMake", it) }
+    client.deviceModel?.let { clientObj.put("deviceModel", it) }
+    client.androidSdk?.let { clientObj.put("androidSdkVersion", it) }
+    if (visitor != null) clientObj.put("visitorData", visitor)
+    val body = JSONObject()
+      .put("context", JSONObject().put("client", clientObj))
+      .put("videoId", videoId)
+      .put("contentCheckOk", true)
+      .put("racyCheckOk", true)
+      .toString()
+
+    var conn: HttpURLConnection? = null
+    try {
+      val c = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection
+      conn = c
+      c.requestMethod = "POST"
+      c.connectTimeout = 10000
+      c.readTimeout = 12000
+      c.doOutput = true
+      c.setRequestProperty("Content-Type", "application/json")
+      c.setRequestProperty("User-Agent", client.userAgent)
+      c.setRequestProperty("X-YouTube-Client-Name", client.clientId)
+      c.setRequestProperty("X-YouTube-Client-Version", client.version)
+      if (client.origin != null) {
+        c.setRequestProperty("Origin", client.origin)
+        c.setRequestProperty("Referer", client.origin + "/")
+      }
+      if (visitor != null) c.setRequestProperty("X-Goog-Visitor-Id", visitor)
+      c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+      val code = c.responseCode
+      val stream = if (code in 200..299) c.inputStream else c.errorStream
+      val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+      if (code !in 200..299) throw IOException("player HTTP $code")
+      return JSONObject(text)
+    } finally {
+      runCatching { conn?.disconnect() }
+    }
+  }
+
+  private fun candidatesFor(data: JSONObject, quality: String, client: YtClient): List<YtStream> {
+    val streaming = data.optJSONObject("streamingData") ?: return emptyList()
+    val all = ArrayList<YtStream>()
+    val seen = HashSet<String>()
+    for (key in listOf("adaptiveFormats", "formats")) {
+      val arr = streaming.optJSONArray(key) ?: continue
+      for (i in 0 until arr.length()) {
+        val f = arr.optJSONObject(i) ?: continue
+        val mime = f.optString("mimeType")
+        val url = f.optString("url")
+        if (!mime.startsWith("audio/") || url.isBlank() || !seen.add(url)) continue
+        val bitrate = when {
+          f.optDouble("bitrate", 0.0) > 0.0 -> f.optDouble("bitrate", 0.0)
+          f.optDouble("audioBitrate", 0.0) > 0.0 -> f.optDouble("audioBitrate", 0.0) * 1000.0
+          else -> 0.0
+        }
+        all.add(
+          YtStream(
+            url = url,
+            mimeType = mime.substringBefore(";"),
+            bitrate = bitrate,
+            itag = f.optInt("itag", 0),
+            headers = client.mediaHeaders(),
+            clientName = client.name,
+          )
+        )
+      }
+    }
+    if (all.isEmpty()) return emptyList()
+    val isMp4 = { s: YtStream -> s.mimeType.startsWith("audio/mp4") }
+    return when (quality) {
+      "low" -> all.sortedBy { it.bitrate }
+      "high" -> all.sortedWith(compareByDescending<YtStream> { isMp4(it) }.thenByDescending { it.bitrate })
+      else -> all.sortedWith(
+        compareByDescending<YtStream> { it.bitrate in 96_000.0..160_000.0 }
+          .thenByDescending { isMp4(it) }
+          .thenBy { kotlin.math.abs(it.bitrate - 128_000.0) }
+      )
+    }
+  }
+
+  /** HTTP status of a real range read of [length] bytes at [offset] (or -1 on error). */
+  fun probeAt(pick: YtStream, offset: Long, length: Long, needBytes: Long = 0L): Int {
+    var conn: HttpURLConnection? = null
+    return try {
+      val c = URL(pick.url).openConnection() as HttpURLConnection
+      conn = c
+      c.connectTimeout = 8000
+      c.readTimeout = 10000
+      c.instanceFollowRedirects = true
+      for ((k, v) in pick.headers) c.setRequestProperty(k, v)
+      c.setRequestProperty("Range", "bytes=$offset-${offset + length - 1}")
+      val code = c.responseCode
+      if (code !in 200..299) return code
+      if (needBytes > 0L) {
+        var read = 0L
+        val buf = ByteArray(16 * 1024)
+        c.inputStream.use { input ->
+          while (read < needBytes) {
+            val n = input.read(buf)
+            if (n < 0) break
+            read += n
+          }
+        }
+        if (read < needBytes) return -2
+      }
+      code
+    } catch (t: Throwable) {
+      Log.w(NATIVE_TAG, "probe error: ${t.message}")
+      -1
+    } finally {
+      runCatching { conn?.disconnect() }
+    }
+  }
+
+  private fun probeStream(pick: YtStream): Int {
+    var conn: HttpURLConnection? = null
+    return try {
+      val c = URL(pick.url).openConnection() as HttpURLConnection
+      conn = c
+      c.connectTimeout = 8000
+      c.readTimeout = 10000
+      c.instanceFollowRedirects = true
+      for ((k, v) in pick.headers) c.setRequestProperty(k, v)
+      c.setRequestProperty("Range", "bytes=0-${PROBE_BYTES - 1}")
+      val code = c.responseCode
+      if (code !in 200..299) return code
+      val type = c.contentType.orEmpty()
+      if (type.isNotBlank() && !type.startsWith("audio/") && !type.startsWith("application/octet-stream")) {
+        return -3
+      }
+      var read = 0L
+      val buf = ByteArray(16 * 1024)
+      c.inputStream.use { input ->
+        while (read < PROBE_MIN_READ) {
+          val n = input.read(buf)
+          if (n < 0) break
+          read += n
+        }
+      }
+      if (read < PROBE_MIN_READ) return -2
+      code
+    } catch (t: Throwable) {
+      -1
+    } finally {
+      runCatching { conn?.disconnect() }
+    }
+  }
+
+  fun resolve(videoId: String, quality: String, fresh: Boolean = false): YtStream {
+    val key = "$videoId|$quality"
+    if (!fresh) {
+      cache[key]?.takeIf { System.currentTimeMillis() - it.at < CACHE_TTL_MS }?.let { return it.pick }
+    }
+    val visitor = ensureVisitorData()
+    var lastReason = "YouTube did not provide a playable audio stream."
+    for (client in orderedClients()) {
+      try {
+        val t0 = System.currentTimeMillis()
+        val data = postPlayer(client, videoId, visitor)
+        val statusObj = data.optJSONObject("playabilityStatus")
+        val status = statusObj?.optString("status").orEmpty()
+        val reason = statusObj?.optString("reason").orEmpty()
+        if (status.isNotBlank() && status != "OK") {
+          lastReason = reason.ifBlank { status }
+          Log.w(NATIVE_TAG, "yt ${client.name} ${client.version}: $status ${reason.take(70)} video=$videoId")
+          continue
+        }
+        val candidates = candidatesFor(data, quality, client)
+        if (candidates.isEmpty()) {
+          lastReason = "No direct audio format was offered."
+          Log.w(NATIVE_TAG, "yt ${client.name}: no plain audio url video=$videoId")
+          continue
+        }
+        for (pick in candidates.take(4)) {
+          val code = probeStream(pick)
+          if (code == 200 || code == 206) {
+            cache[key] = CacheEntry(System.currentTimeMillis(), pick)
+            urlInfo[pick.url] = UrlInfo(videoId, quality, pick.headers)
+            if (urlInfo.size > 64) urlInfo.clear()
+            lastClientName = client.name
+            Log.i(
+              NATIVE_TAG,
+              "yt resolved video=$videoId client=${client.name} itag=${pick.itag} mime=${pick.mimeType} kbps=${(pick.bitrate / 1000).toInt()} probe=$code ms=${System.currentTimeMillis() - t0}",
+            )
+            return pick
+          }
+          Log.w(NATIVE_TAG, "yt probe failed client=${client.name} itag=${pick.itag} code=$code video=$videoId")
+        }
+        lastReason = "The audio link was refused by YouTube."
+      } catch (t: Throwable) {
+        lastReason = t.message ?: "Could not resolve the audio stream."
+        Log.w(NATIVE_TAG, "yt client ${client.name} failed: ${t.message}")
+      }
+    }
+    throw IOException(lastReason)
+  }
+
+  fun infoForUrl(url: String): UrlInfo? = urlInfo[url]
+
+  fun headersForUrl(url: String): Map<String, String> {
+    urlInfo[url]?.let { return it.headers }
+    return clientForUrl(url)?.mediaHeaders() ?: emptyMap()
+  }
+
+  private fun clientForUrl(url: String): YtClient? {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+    val name = uri.getQueryParameter("c")?.uppercase() ?: return null
+    val version = uri.getQueryParameter("cver")
+    return when {
+      name == "ANDROID_MUSIC" -> CLIENTS.firstOrNull { it.name == "ANDROID_MUSIC" }
+      name == "ANDROID_VR" -> CLIENTS.firstOrNull { it.name == "ANDROID_VR" && it.version == version }
+        ?: CLIENTS.firstOrNull { it.name == "ANDROID_VR" }
+      name.startsWith("IOS") -> CLIENTS.firstOrNull { it.name == "IOS" && it.version == version }
+        ?: CLIENTS.firstOrNull { it.name == "IOS" }
+      name.startsWith("ANDROID") -> CLIENTS.firstOrNull { it.name == "ANDROID" }
+      name.startsWith("TVHTML5") -> CLIENTS.firstOrNull { it.name == "TVHTML5" }
+      else -> null
+    }
+  }
+
+  /** Total file size from a "bytes a-b/total" Content-Range header. */
+  fun totalFromContentRange(value: String?): Long {
+    if (value == null) return -1L
+    return value.substringAfterLast('/', "").trim().toLongOrNull() ?: -1L
+  }
+}
+
+/**
+ * Media source data source for Shubhu. Local files and direct URLs are read
+ * straight through; googlevideo is read as explicit 512 KB range pieces, with
+ * the headers of the client that minted the URL. A refused piece triggers one
+ * fresh resolve for the same video and continues at the same byte offset.
+ */
+internal class ShubhuDataSource(private val ctx: Context) : BaseDataSource(/* isNetwork = */ true) {
+  private var spec: DataSpec? = null
+  private var url: String = ""
+  private var headers: Map<String, String> = emptyMap()
+  private var videoId: String? = null
+  private var quality: String = "medium"
+  private var upstream: DataSource? = null
+  private var nextPos = 0L
+  private var endPos = 0L
+  private var pieceLeft = 0L
+  private var knownLength = -1L
+  private var straight = false
+  private var renewCount = 0
+  private var started = false
+
+  override fun open(dataSpec: DataSpec): Long {
+    close()
+    transferInitializing(dataSpec)
+    spec = dataSpec
+    url = dataSpec.uri.toString()
+    headers = emptyMap()
+    videoId = null
+    renewCount = 0
+    straight = false
+    knownLength = -1L
+    val scheme = dataSpec.uri.scheme?.lowercase() ?: ""
+    if (scheme == "file" || scheme == "content" || scheme == "asset" || scheme == "android.resource") {
+      val http = DefaultHttpDataSource.Factory().createDataSource()
+      val local = DefaultDataSource(ctx, http)
+      val length = local.open(dataSpec)
+      upstream = local
+      straight = true
+      pieceLeft = Long.MAX_VALUE
+      started = true
+      transferStarted(dataSpec)
+      return length
+    }
+
+    val info = YtResolver.infoForUrl(url)
+    videoId = info?.videoId
+    quality = info?.quality ?: "medium"
+    headers = info?.headers ?: YtResolver.headersForUrl(url)
+    nextPos = dataSpec.position
+    endPos = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.position + dataSpec.length else Long.MAX_VALUE
+    openPiece(nextPos)
+    started = true
+    transferStarted(dataSpec)
+    return if (straight) {
+      if (knownLength >= 0L) knownLength else C.LENGTH_UNSET.toLong()
+    } else {
+      if (knownLength > 0L) (endPos - dataSpec.position).coerceAtLeast(0L) else C.LENGTH_UNSET.toLong()
+    }
+  }
+
+  private fun headerValue(map: Map<String, List<String>>, name: String): String? =
+    map.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
+
+  private fun openPiece(offset: Long) {
+    val base = spec ?: throw IOException("No data spec")
+    val want = minOf(YtResolver.CHUNK_BYTES, (endPos - offset).coerceAtLeast(1L))
+    while (true) {
+      val currentUrl = url
+      val currentHeaders = headers
+      val factory = DefaultHttpDataSource.Factory()
+        .setConnectTimeoutMs(15000)
+        .setReadTimeoutMs(25000)
+        .setAllowCrossProtocolRedirects(true)
+      if (!currentHeaders.containsKey("User-Agent")) factory.setUserAgent("Shubhu/1.0 (Android)")
+      val http = factory.createDataSource()
+      for ((k, v) in currentHeaders) http.setRequestProperty(k, v)
+      val pieceSpec = base.withUri(Uri.parse(currentUrl)).subrange(offset - base.position, want)
+      try {
+        val got = http.open(pieceSpec)
+        runCatching { upstream?.close() }
+        upstream = http
+        val contentRange = headerValue(http.responseHeaders, "Content-Range")
+        if (contentRange == null) {
+          // Server ignored Range and sent the whole body from byte 0.
+          straight = true
+          pieceLeft = if (got >= 0L) got else Long.MAX_VALUE
+          if (offset > 0L) skipBytes(http, offset)
+          if (knownLength < 0L && got >= 0L) knownLength = got
+        } else {
+          straight = false
+          val total = YtResolver.totalFromContentRange(contentRange)
+          if (total > 0L) {
+            knownLength = total
+            endPos = minOf(endPos, total)
+          }
+          pieceLeft = minOf(want, if (got >= 0L) got else want)
+        }
+        return
+      } catch (e: HttpDataSource.InvalidResponseCodeException) {
+        runCatching { http.close() }
+        val code = e.responseCode
+        Log.w(NATIVE_TAG, "source HTTP $code offset=$offset host=${runCatching { URL(currentUrl).host }.getOrDefault("?")}")
+        val vid = videoId
+        if ((code == 403 || code == 404 || code == 410) && vid != null && renewCount < 2) {
+          renewCount++
+          try {
+            val fresh = YtResolver.resolve(vid, quality, fresh = true)
+            url = fresh.url
+            headers = fresh.headers
+            Log.i(NATIVE_TAG, "stream renewed after HTTP $code video=$vid (${fresh.clientName})")
+            continue
+          } catch (t: Throwable) {
+            Log.w(NATIVE_TAG, "stream renew failed video=$vid: ${t.message}")
+            throw IOException("Audio stream refused (HTTP $code): ${t.message}", e)
+          }
+        }
+        throw e
+      } catch (t: Throwable) {
+        runCatching { http.close() }
+        throw t
+      }
+    }
+  }
+
+  private fun skipBytes(source: DataSource, count: Long) {
+    var left = count
+    val buf = ByteArray(32 * 1024)
+    while (left > 0L) {
+      val n = source.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+      if (n < 0) throw IOException("Stream ended while skipping to the requested position")
+      left -= n
+    }
+  }
+
+  override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+    if (length == 0) return 0
+    if (!started) return C.RESULT_END_OF_INPUT
+    val current = upstream ?: return C.RESULT_END_OF_INPUT
+    if (straight) {
+      val n = current.read(buffer, offset, length)
+      if (n > 0) bytesTransferred(n)
+      return n
+    }
+    if (nextPos >= endPos) return C.RESULT_END_OF_INPUT
+    if (pieceLeft <= 0L) openPiece(nextPos)
+    val up = upstream ?: return C.RESULT_END_OF_INPUT
+    val want = minOf(length.toLong(), pieceLeft, endPos - nextPos).toInt().coerceAtLeast(1)
+    var n = up.read(buffer, offset, want)
+    if (n == C.RESULT_END_OF_INPUT) {
+      if (nextPos >= endPos) return C.RESULT_END_OF_INPUT
+      openPiece(nextPos)
+      val nextUp = upstream ?: return C.RESULT_END_OF_INPUT
+      n = nextUp.read(buffer, offset, want)
+      if (n == C.RESULT_END_OF_INPUT) return n
+    }
+    if (n > 0) {
+      nextPos += n
+      pieceLeft -= n
+      bytesTransferred(n)
+    }
+    return n
+  }
+
+  override fun getUri(): Uri? = runCatching { Uri.parse(url) }.getOrNull()
+
+  override fun close() {
+    val up = upstream
+    upstream = null
+    if (up != null) {
+      runCatching { up.close() }
+    }
+    if (started) {
+      started = false
+      transferEnded()
+    }
+    spec = null
+    pieceLeft = 0L
+    straight = false
+  }
+}
+
+internal class ShubhuDataSourceFactory(private val ctx: Context) : DataSource.Factory {
+  override fun createDataSource(): DataSource = ShubhuDataSource(ctx)
+}
+
 /**
  * Process-wide ExoPlayer + MediaSession. The MediaSession belongs to
  * [ShubhuPlaybackService], which turns it into a foreground media service with
@@ -200,17 +765,20 @@ object ShubhuPlayer {
     val ctx = context.applicationContext
     appCtx = ctx
 
-    val httpFactory = DefaultHttpDataSource.Factory()
-      .setConnectTimeoutMs(15000)
-      .setReadTimeoutMs(20000)
-      .setAllowCrossProtocolRedirects(true)
-      // YouTube's Android audio URLs may require a Range header. ExoPlayer
-      // omits it at position 0, and googlevideo then answers HTTP 403.
-      .setDefaultRequestProperties(mapOf("Range" to "bytes=0-"))
-    val dataSourceFactory = DefaultDataSource.Factory(ctx, httpFactory)
-    val mediaSourceFactory = DefaultMediaSourceFactory(ctx).setDataSourceFactory(dataSourceFactory)
+    // Reads googlevideo in explicit range pieces, with the headers of the
+    // client that minted the URL, and re-resolves once when a URL is refused
+    // (the same shape as OpenTune's SongSources/RenewingDataSource chain).
+    val mediaSourceFactory = DefaultMediaSourceFactory(ctx)
+      .setDataSourceFactory(ShubhuDataSourceFactory(ctx))
+    val loadControl = DefaultLoadControl.Builder()
+      .setBufferDurationsMs(15_000, 60_000, 1_000, 2_000)
+      .setPrioritizeTimeOverSizeThresholds(true)
+      .build()
 
-    val p = ExoPlayer.Builder(ctx).setMediaSourceFactory(mediaSourceFactory).build()
+    val p = ExoPlayer.Builder(ctx)
+      .setMediaSourceFactory(mediaSourceFactory)
+      .setLoadControl(loadControl)
+      .build()
     val attrs = AudioAttributes.Builder()
       .setUsage(C.USAGE_MEDIA)
       .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -564,13 +1132,6 @@ class ShubhuNativeBridge(private val activity: Activity) {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val appContext: Context get() = activity.applicationContext
 
-  private data class StreamPick(
-    val url: String,
-    val mimeType: String,
-    val bitrate: Double,
-    val itag: Int,
-  )
-
   private class DownloadState {
     @Volatile var status: String = "running"
     @Volatile var loaded: Long = 0L
@@ -744,10 +1305,10 @@ class ShubhuNativeBridge(private val activity: Activity) {
     }
     return try {
       val t0 = System.currentTimeMillis()
-      val pick = resolveAudio(id, quality ?: "medium")
+      val pick = YtResolver.resolve(id, quality ?: "medium")
       Log.i(
         NATIVE_TAG,
-        "resolveStream ok video=$id quality=${quality ?: "medium"} itag=${pick.itag} mime=${pick.mimeType} ms=${System.currentTimeMillis() - t0} host=${runCatching { URL(pick.url).host }.getOrDefault("?")}",
+        "resolveStream ok video=$id quality=${quality ?: "medium"} client=${pick.clientName} itag=${pick.itag} mime=${pick.mimeType} ms=${System.currentTimeMillis() - t0} host=${runCatching { URL(pick.url).host }.getOrDefault("?")}",
       )
       JSONObject()
         .put("ok", true)
@@ -763,51 +1324,26 @@ class ShubhuNativeBridge(private val activity: Activity) {
   }
 
   /**
-   * On-device diagnostic (chrome://inspect): resolves a video on the phone
-   * network and fetches the first bytes of the chosen audio URL so the real
-   * HTTP status is visible in logcat/console.
+   * On-device diagnostic: resolves a video with the client walk and reports
+   * what the media link answers for a 512 KB start range and for a read past
+   * the first megabyte (YouTube caps some unverified sessions there).
    */
   @JavascriptInterface
   fun selfTest(videoId: String?, quality: String?): String {
     val id = videoId?.trim().orEmpty()
     val out = JSONObject().put("bridge", true).put("sdk", Build.VERSION.SDK_INT)
     if (id.length != 11) return out.put("ok", false).put("error", "Invalid videoId").toString()
-    val q = quality ?: "medium"
     val t0 = System.currentTimeMillis()
     try {
-      val pick = resolveAudio(id, q)
+      val pick = YtResolver.resolve(id, quality ?: "medium", fresh = true)
       out.put("resolveMs", System.currentTimeMillis() - t0)
+      out.put("client", pick.clientName)
       out.put("itag", pick.itag)
       out.put("mimeType", pick.mimeType)
       out.put("bitrate", pick.bitrate)
-      out.put("url", pick.url)
-      var conn: HttpURLConnection? = null
-      try {
-        val c = URL(pick.url).openConnection() as HttpURLConnection
-        conn = c
-        c.connectTimeout = 15000
-        c.readTimeout = 15000
-        c.instanceFollowRedirects = true
-        c.setRequestProperty("User-Agent", "ExoPlayerLib/1.4.1 (Linux; Android 10)")
-        c.setRequestProperty("Accept-Encoding", "identity")
-        c.setRequestProperty("Range", "bytes=0-")
-        val code = c.responseCode
-        out.put("fetchCode", code)
-        out.put("finalHost", c.url.host)
-        out.put("contentType", c.contentType ?: "")
-        if (code in 200..299) {
-          val buf = ByteArray(4096)
-          val read = c.inputStream.use { it.read(buf) }
-          out.put("readBytes", read)
-        } else {
-          val text = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(300)
-          out.put("errorBody", text)
-        }
-      } catch (t: Throwable) {
-        out.put("fetchError", t.message ?: t.toString())
-      } finally {
-        runCatching { conn?.disconnect() }
-      }
+      out.put("host", runCatching { URL(pick.url).host }.getOrDefault("?"))
+      out.put("probe512k", YtResolver.probeAt(pick, 0L, 512L * 1024L, 16L * 1024L))
+      out.put("probe1mb", YtResolver.probeAt(pick, 1_048_576L, 64L * 1024L))
     } catch (t: Throwable) {
       out.put("resolveError", t.message ?: t.toString())
     }
@@ -816,121 +1352,19 @@ class ShubhuNativeBridge(private val activity: Activity) {
     return text
   }
 
-  private fun resolveAudio(videoId: String, quality: String): StreamPick {
-    val androidUa = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
-    val clients = listOf(
-      Triple("3", "20.10.38", androidUa) to JSONObject().put(
-        "client",
-        JSONObject()
-          .put("clientName", "ANDROID")
-          .put("clientVersion", "20.10.38")
-          .put("androidSdkVersion", 34)
-          .put("osName", "Android")
-          .put("osVersion", "14")
-          .put("userAgent", androidUa)
-          .put("hl", "en")
-          .put("gl", "US"),
-      ),
-      Triple(
-        "5",
-        "20.10.4",
-        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
-      ) to JSONObject().put(
-        "client",
-        JSONObject()
-          .put("clientName", "IOS")
-          .put("clientVersion", "20.10.4")
-          .put("deviceMake", "Apple")
-          .put("deviceModel", "iPhone16,2")
-          .put("osName", "iPhone OS")
-          .put("osVersion", "18.1.0.22B83")
-          .put("hl", "en")
-          .put("gl", "US"),
-      ),
-    )
-
-    var lastReason = "YouTube did not provide a playable audio stream."
-    for ((client, context) in clients) {
-      var conn: HttpURLConnection? = null
-      try {
-        val requestBody = JSONObject()
-          .put("context", context)
-          .put("videoId", videoId)
-          .put("contentCheckOk", true)
-          .put("racyCheckOk", true)
-          .toString()
-        val connection = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-          .openConnection() as HttpURLConnection
-        conn = connection
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 12000
-        connection.readTimeout = 15000
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json")
-        connection.setRequestProperty("Origin", "https://www.youtube.com")
-        connection.setRequestProperty("User-Agent", client.third)
-        connection.setRequestProperty("X-YouTube-Client-Name", client.first)
-        connection.setRequestProperty("X-YouTube-Client-Version", client.second)
-        connection.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
-
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) {
-          lastReason = "YouTube returned HTTP $code."
-          continue
-        }
-
-        val data = JSONObject(text)
-        val status = data.optJSONObject("playabilityStatus")
-        val reason = status?.optString("reason").orEmpty()
-        if (reason.isNotBlank()) lastReason = reason
-
-        val streaming = data.optJSONObject("streamingData") ?: continue
-        val formats = mutableListOf<JSONObject>()
-        for (key in listOf("adaptiveFormats", "formats")) {
-          val arr = streaming.optJSONArray(key) ?: continue
-          for (i in 0 until arr.length()) {
-            arr.optJSONObject(i)?.let { formats.add(it) }
-          }
-        }
-
-        val audio = formats.mapNotNull { f ->
-          val mime = f.optString("mimeType")
-          val url = f.optString("url")
-          if (!mime.startsWith("audio/") || url.isBlank()) return@mapNotNull null
-          val bitrate = when {
-            f.optDouble("bitrate", 0.0) > 0.0 -> f.optDouble("bitrate", 0.0)
-            f.optDouble("audioBitrate", 0.0) > 0.0 -> f.optDouble("audioBitrate", 0.0) * 1000.0
-            else -> 0.0
-          }
-          StreamPick(url, mime.substringBefore(";"), bitrate, f.optInt("itag", 0))
-        }
-        if (audio.isEmpty()) continue
-
-        val pick = when (quality) {
-          "low" -> audio.minByOrNull { it.bitrate } ?: audio.first()
-          "high" -> audio.filter { it.mimeType.startsWith("audio/mp4") }
-            .maxByOrNull { it.bitrate }
-            ?: audio.maxByOrNull { it.bitrate }
-            ?: audio.first()
-          else -> {
-            val band = audio.filter { it.bitrate in 96000.0..160000.0 }
-            if (band.isNotEmpty()) {
-              band.sortedBy { if (it.mimeType.startsWith("audio/mp4")) 0 else 1 }.first()
-            } else {
-              audio.minByOrNull { kotlin.math.abs(it.bitrate - 128000.0) } ?: audio.first()
-            }
-          }
-        }
-        return pick
-      } catch (t: Throwable) {
-        lastReason = t.message ?: "Could not resolve the audio stream."
-      } finally {
-        conn?.disconnect()
-      }
-    }
-    throw Exception(lastReason)
+  /**
+   * Plays any direct audio URL through the same native ExoPlayer + MediaSession
+   * stack. Used to verify background playback independently of YouTube.
+   */
+  @JavascriptInterface
+  fun playDirectUrl(url: String?, title: String?, artist: String?, artworkUrl: String?): String = onMain {
+    val clean = url?.trim().orEmpty()
+    if (clean.isEmpty()) return@onMain fail("url is required")
+    Log.i(NATIVE_TAG, "playDirectUrl host=${runCatching { URL(clean).host }.getOrDefault("local")} title=$title")
+    requestNotificationPermission()
+    ShubhuPlayer.setSource(appContext, clean, title ?: "Test Song", artist ?: "Test Artist", artworkUrl)
+    ShubhuPlayer.play(appContext)
+    ok(stateJson())
   }
 
   // ── Offline audio files (downloaded songs → ExoPlayer) ───────────────────
@@ -1103,7 +1537,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     var finalStatus = "error"
     var finalError: String? = "Download failed"
     try {
-      val pick = resolveAudio(videoId, quality)
+      var pick = YtResolver.resolve(videoId, quality)
       state.mimeType = pick.mimeType
       if (state.cancelled) {
         state.status = "cancelled"
@@ -1123,75 +1557,117 @@ class ShubhuNativeBridge(private val activity: Activity) {
       file.delete()
       state.file = file
 
-      val connection = URL(pick.url).openConnection() as HttpURLConnection
-      state.connection = connection
-      connection.requestMethod = "GET"
-      connection.connectTimeout = 15000
-      connection.readTimeout = 20000
-      connection.instanceFollowRedirects = true
-      connection.setRequestProperty(
-        "User-Agent",
-        "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
-      )
-      connection.setRequestProperty("Range", "bytes=0-")
+      // Fetch in the same 512 KB range pieces the player uses; the headers are
+      // the ones of the client that minted the URL. A refused piece triggers a
+      // fresh resolve and the download continues at the same byte offset.
+      var offset = 0L
+      var total = -1L
+      var renews = 0
+      var finished = false
+      var lastNotifyAt = 0L
+      var failure: String? = null
 
-      try {
-        val code = connection.responseCode
-        if (code !in 200..299) {
-          state.error = "The audio source refused the download (HTTP $code)."
-          state.status = "error"
-          finalError = state.error
-          return
-        }
-        val length = connection.contentLengthLong
-        if (length > 0) state.total = length
-
-        var lastNotifyAt = 0L
-        connection.inputStream.use { input ->
-          file.outputStream().use { out ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-              if (state.cancelled) {
-                state.status = "cancelled"
-                finalStatus = "cancelled"
-                finalError = null
-                return
+      file.outputStream().use { out ->
+        while (!finished && failure == null && !state.cancelled) {
+          if (total > 0L && offset >= total) {
+            finished = true
+            break
+          }
+          val want = YtResolver.CHUNK_BYTES
+          var connection: HttpURLConnection? = null
+          try {
+            val c = URL(pick.url).openConnection() as HttpURLConnection
+            connection = c
+            state.connection = c
+            c.requestMethod = "GET"
+            c.connectTimeout = 15000
+            c.readTimeout = 25000
+            c.instanceFollowRedirects = true
+            for ((k, v) in pick.headers) c.setRequestProperty(k, v)
+            if (!pick.headers.containsKey("User-Agent")) {
+              c.setRequestProperty("User-Agent", "Shubhu/1.0 (Android)")
+            }
+            c.setRequestProperty("Range", "bytes=$offset-${offset + want - 1}")
+            val code = c.responseCode
+            if (code !in 200..299) {
+              if ((code == 403 || code == 404 || code == 410) && renews < 2) {
+                renews++
+                Log.i(NATIVE_TAG, "download re-resolve after HTTP $code job=$safeId offset=$offset")
+                pick = YtResolver.resolve(videoId, quality, fresh = true)
+                continue
               }
-              val read = input.read(buffer)
-              if (read < 0) break
-              if (read == 0) continue
-              out.write(buffer, 0, read)
-              state.loaded += read
-              val nowMs = System.currentTimeMillis()
-              if (nowMs - lastNotifyAt >= 400L) {
-                lastNotifyAt = nowMs
-                DownloadNotifier.update(
-                  appContext, safeId, title, state.loaded, state.total, "running", null,
-                )
+              failure = "The audio source refused the download (HTTP $code)."
+              break
+            }
+            val straight = code == 200
+            if (!straight && total <= 0L) {
+              total = YtResolver.totalFromContentRange(c.getHeaderField("Content-Range"))
+              if (total > 0L) state.total = total
+            }
+            c.inputStream.use { input ->
+              val buf = ByteArray(64 * 1024)
+              var pieceRead = 0L
+              while (true) {
+                if (state.cancelled) break
+                if (!straight && pieceRead >= want) break
+                val read = input.read(buf)
+                if (read < 0) break
+                if (read == 0) continue
+                out.write(buf, 0, read)
+                pieceRead += read
+                offset += read
+                state.loaded = offset
+                val now = System.currentTimeMillis()
+                if (now - lastNotifyAt >= 400L) {
+                  lastNotifyAt = now
+                  DownloadNotifier.update(
+                    appContext, safeId, title, state.loaded, state.total, "running", null,
+                  )
+                }
+              }
+              if (straight || pieceRead < want) {
+                finished = true
+                if (total <= 0L) {
+                  total = offset
+                  state.total = total
+                }
               }
             }
+          } finally {
+            runCatching { connection?.disconnect() }
+            state.connection = null
           }
         }
-
-        if (state.cancelled) {
-          state.status = "cancelled"
-          finalStatus = "cancelled"
-          finalError = null
-          return
-        }
-        if (state.loaded < 1024L) {
-          state.error = "The audio source returned an empty file."
-          state.status = "error"
-          finalError = state.error
-          return
-        }
-        state.status = "done"
-        finalStatus = "done"
-        finalError = null
-      } finally {
-        runCatching { connection.disconnect() }
-        state.connection = null
       }
+
+      if (state.cancelled) {
+        state.status = "cancelled"
+        finalStatus = "cancelled"
+        finalError = null
+        return
+      }
+      if (failure != null) {
+        state.error = failure
+        state.status = "error"
+        finalError = failure
+        return
+      }
+      if (total > 0L && offset < total) {
+        state.error = "The download stopped early ($offset/$total bytes)."
+        state.status = "error"
+        finalError = state.error
+        return
+      }
+      if (offset < 1024L) {
+        state.error = "The audio source returned an empty file."
+        state.status = "error"
+        finalError = state.error
+        return
+      }
+      state.loaded = offset
+      state.status = "done"
+      finalStatus = "done"
+      finalError = null
     } catch (t: Throwable) {
       if (state.cancelled) {
         state.status = "cancelled"
