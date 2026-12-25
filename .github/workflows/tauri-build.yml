@@ -166,13 +166,13 @@ jobs:
           base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > "$RUNNER_TEMP/shubhu-release.keystore"
           printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
           cat >> app/build.gradle.kts <<'EOF'
-
-dependencies {
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-session:1.4.1")
-    implementation("androidx.media3:media3-datasource:1.4.1")
-}
-EOF
+          
+          dependencies {
+              implementation("androidx.media3:media3-exoplayer:1.4.1")
+              implementation("androidx.media3:media3-session:1.4.1")
+              implementation("androidx.media3:media3-datasource:1.4.1")
+          }
+          EOF
           cat >> app/build.gradle.kts <<'EOF'
 
           android {
