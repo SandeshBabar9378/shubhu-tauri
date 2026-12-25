@@ -49,6 +49,15 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.extraction.AudioQuality
+import com.metrolist.innertubex.extraction.ContentHints
+import com.metrolist.innertubex.extraction.PlayableStream
+import com.metrolist.innertubex.extraction.YouTubeStreams
+import com.metrolist.innertubex.extraction.potoken.WebViewTokenProvider
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -107,6 +116,8 @@ class MainActivity : TauriActivity() {
     // Allow chrome://inspect over USB (adb) so the WebView state can be
     // inspected while debugging the app on a real device.
     WebView.setWebContentsDebuggingEnabled(true)
+    YtResolver.init(applicationContext)
+    Thread({ YtResolver.prewarm() }, "shubhu-yt-warm").start()
 
     // Shubhu is always dark: keep status/navigation icons light on a dark bar.
     enableEdgeToEdge(
@@ -251,6 +262,84 @@ object YtResolver {
   private val urlInfo = ConcurrentHashMap<String, UrlInfo>()
   @Volatile private var visitorData: String? = null
   @Volatile private var lastClientName: String? = null
+
+  // InnerTubeX (the extraction library OpenTune uses) with a BotGuard PO token
+  // minted in a WebView. YouTube caps token-less links after ~1 MB of audio;
+  // a PO token removes that cap, so full songs stream and download.
+  @Volatile private var appContextRef: Context? = null
+  private var ktorClient: HttpClient? = null
+  @Volatile private var ytStreams: YouTubeStreams? = null
+
+  fun init(context: Context) {
+    appContextRef = context.applicationContext
+  }
+
+  @Synchronized
+  private fun ensureStreams(): YouTubeStreams? {
+    ytStreams?.let { return it }
+    val ctx = appContextRef ?: return null
+    return try {
+      val client = HttpClient(OkHttp)
+      val inner = InnerTube(httpClient = client)
+      val provider = WebViewTokenProvider(ctx.applicationContext)
+      val ys = YouTubeStreams(innerTube = inner, tokenProvider = provider)
+      ktorClient = client
+      ytStreams = ys
+      Log.i(NATIVE_TAG, "innertubex ready (BotGuard token provider attached)")
+      ys
+    } catch (t: Throwable) {
+      Log.w(NATIVE_TAG, "innertubex init failed: ${t.javaClass.simpleName}: ${t.message}")
+      null
+    }
+  }
+
+  /** Warms the visitor id, player script and BotGuard WebView before the first tap. */
+  fun prewarm() {
+    try {
+      val ys = ensureStreams() ?: return
+      runBlocking { ys.prewarm() }
+      Log.i(NATIVE_TAG, "innertubex prewarm done")
+    } catch (t: Throwable) {
+      Log.w(NATIVE_TAG, "innertubex prewarm failed: ${t.message}")
+    }
+  }
+
+  private fun resolveWithInnerTube(videoId: String, quality: String): YtStream? {
+    val ys = ensureStreams() ?: return null
+    return try {
+      val t0 = System.currentTimeMillis()
+      val hints = ContentHints(wantVideo = false)
+      val aq = when (quality) {
+        "low" -> AudioQuality.LOW
+        "high" -> AudioQuality.HIGH
+        else -> AudioQuality.AUTO
+      }
+      val playable = runBlocking { ys.resolve(videoId, hints = hints, audioQuality = aq) }
+      if (playable !is PlayableStream.Direct) {
+        Log.w(NATIVE_TAG, "innertubex returned non-direct stream for $videoId (${playable.javaClass.simpleName})")
+        return null
+      }
+      val s = playable.stream
+      val stream = YtStream(
+        url = s.audioUrl,
+        mimeType = (s.mimeType ?: "audio/mp4").substringBefore(";"),
+        bitrate = (s.bitrate ?: 0).toDouble(),
+        itag = s.itag,
+        headers = s.headers,
+        clientName = "itx:${s.clientName}",
+      )
+      val probe = probeStream(stream)
+      val past1m = probeAt(stream, 1_048_576L, 64L * 1024L)
+      Log.i(
+        NATIVE_TAG,
+        "innertubex video=$videoId client=${s.clientName} itag=${s.itag} mime=${stream.mimeType} kbps=${(stream.bitrate / 1000).toInt()} probe=$probe past1m=$past1m ms=${System.currentTimeMillis() - t0}",
+      )
+      return if (probe == 200 || probe == 206) stream else null
+    } catch (t: Throwable) {
+      Log.w(NATIVE_TAG, "innertubex failed video=$videoId: ${t.javaClass.simpleName}: ${t.message}")
+      null
+    }
+  }
 
   private fun orderedClients(): List<YtClient> {
     val preferred = lastClientName ?: return CLIENTS
@@ -445,6 +534,15 @@ object YtResolver {
     if (!fresh) {
       cache[key]?.takeIf { System.currentTimeMillis() - it.at < CACHE_TTL_MS }?.let { return it.pick }
     }
+    // 1) OpenTune's architecture: PO-token stream from the InnerTubeX library.
+    resolveWithInnerTube(videoId, quality)?.let { pick ->
+      cache[key] = CacheEntry(System.currentTimeMillis(), pick)
+      urlInfo[pick.url] = UrlInfo(videoId, quality, pick.headers)
+      if (urlInfo.size > 64) urlInfo.clear()
+      return pick
+    }
+
+    // 2) Fallback: plain client walk (works where YouTube does not cap links).
     val visitor = ensureVisitorData()
     var lastReason = "YouTube did not provide a playable audio stream."
     for (client in orderedClients()) {

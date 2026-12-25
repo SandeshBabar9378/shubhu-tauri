@@ -132,7 +132,7 @@ jobs:
           gradle = Path("app/build.gradle.kts")
           text = gradle.read_text()
           text = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 26", text)
-          text = re.sub(r"versionCode\s*=\s*\d+", "versionCode = 2310", text)
+          text = re.sub(r"versionCode\s*=\s*\d+", "versionCode = 2320", text)
           gradle.write_text(text)
           print("Patched Android build config:")
           for line in text.splitlines():
@@ -158,7 +158,21 @@ jobs:
           """
           if "LibraryExtension" not in text:
               root_gradle.write_text(text.rstrip() + chr(10) + snippet)
-          print("Patched root build.gradle.kts for plugin compileSdk 37")
+          # InnerTubeX (stream extraction + BotGuard PO token) is built with Kotlin 2.5.0
+          # and comes from JitPack, so raise the template's Kotlin plugin and add the repo.
+          import re as _re
+          text = root_gradle.read_text()
+          text = _re.sub(r"kotlin-gradle-plugin:[\"'A-Za-z0-9_.-]+", "kotlin-gradle-plugin:2.5.0", text)
+          if "jitpack.io" not in text:
+              text = text.replace(
+                  "mavenCentral()",
+                  "mavenCentral()" + chr(10) + "        maven { url = uri(\"https://jitpack.io\") }",
+              )
+          root_gradle.write_text(text)
+          gradle_props = Path("gradle.properties")
+          gp = gradle_props.read_text().replace("-Xmx2048m", "-Xmx4096m")
+          gradle_props.write_text(gp)
+          print("Patched root build.gradle.kts (compileSdk 37, Kotlin 2.5.0, jitpack, 4g heap)")
           PY
           printf 'keyAlias=%s\n' "${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
           printf 'storePassword=%s\n' "${{ secrets.ANDROID_STORE_PASSWORD }}" >> keystore.properties
@@ -171,6 +185,9 @@ jobs:
               implementation("androidx.media3:media3-exoplayer:1.4.1")
               implementation("androidx.media3:media3-session:1.4.1")
               implementation("androidx.media3:media3-datasource:1.4.1")
+              implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
+              implementation("io.ktor:ktor-client-okhttp:3.6.2")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
           }
           EOF
           cat >> app/build.gradle.kts <<'EOF'
