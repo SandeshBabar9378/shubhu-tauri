@@ -78,6 +78,48 @@ jobs:
           print(f"Patched {target} ({package_line})")
           PY
 
+      - name: Patch Android manifest (media services)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text()
+          perms = [
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+              "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.WAKE_LOCK",
+          ]
+          for perm in perms:
+              if perm not in text:
+                  text = text.replace(
+                      "<application",
+                      f'    <uses-permission android:name="{perm}" />\n    <application',
+                      1,
+                  )
+          services = """        <service
+                      android:name="com.shubhu.music.ShubhuPlaybackService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaPlayback">
+                      <intent-filter>
+                          <action android:name="androidx.media3.session.MediaSessionService" />
+                      </intent-filter>
+                  </service>
+                  <service
+                      android:name="com.shubhu.music.ShubhuDownloadService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+          """
+          if "ShubhuPlaybackService" not in text:
+              text = text.replace("</application>", services + "    </application>", 1)
+          manifest.write_text(text)
+          print("Patched AndroidManifest.xml with playback/download services")
+          PY
+
       - name: Setup Android signing
         run: |
           cd src-tauri/gen/android
@@ -90,7 +132,7 @@ jobs:
           gradle = Path("app/build.gradle.kts")
           text = gradle.read_text()
           text = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 26", text)
-          text = re.sub(r"versionCode\s*=\s*\d+", "versionCode = 2200", text)
+          text = re.sub(r"versionCode\s*=\s*\d+", "versionCode = 2300", text)
           gradle.write_text(text)
           print("Patched Android build config:")
           for line in text.splitlines():
@@ -123,6 +165,14 @@ jobs:
           printf 'keyPassword=%s\n' "${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties
           base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > "$RUNNER_TEMP/shubhu-release.keystore"
           printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
+          cat >> app/build.gradle.kts <<'EOF'
+
+dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-session:1.4.1")
+    implementation("androidx.media3:media3-datasource:1.4.1")
+}
+EOF
           cat >> app/build.gradle.kts <<'EOF'
 
           android {

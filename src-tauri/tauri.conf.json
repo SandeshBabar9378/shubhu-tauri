@@ -27,7 +27,7 @@
     "targets": "all",
     "android": {
       "minSdkVersion": 26,
-      "versionCode": 2200
+      "versionCode": 2300
     },
     "icon": [
       "icons/32x32.png",
