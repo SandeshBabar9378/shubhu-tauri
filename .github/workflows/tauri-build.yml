@@ -162,7 +162,7 @@ jobs:
           # and comes from JitPack, so raise the template's Kotlin plugin and add the repo.
           import re as _re
           text = root_gradle.read_text()
-          text = _re.sub(r"kotlin-gradle-plugin:[\"'A-Za-z0-9_.-]+", "kotlin-gradle-plugin:2.5.0", text)
+          text = _re.sub(r"kotlin-gradle-plugin:[A-Za-z0-9_.-]+", "kotlin-gradle-plugin:2.5.0", text)
           if "jitpack.io" not in text:
               text = text.replace(
                   "mavenCentral()",
