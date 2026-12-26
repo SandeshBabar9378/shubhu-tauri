@@ -1,0 +1,1887 @@
+/* ------------------------------------------------------------------ */
+/* Phone artist page ("Map" palette — teal wash → warm brown)          */
+/*                                                                     */
+/* Phone-only redesign of the artist detail page. Everything lives     */
+/* inside `.shubhu-map-*`, and the whole sheet is gated to the phone   */
+/* breakpoint so the `sm+` artist page can never pick any of it up.    */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 639.98px) {
+  .shubhu-map-root {
+    --map-pad: 21px;
+    --map-media-pad: 15px;
+    --map-tile: 37.7vw;
+    --map-gap: 15px;
+    --map-peach: #eea470;
+    --map-line: rgba(255, 255, 255, 0.09);
+
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    width: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: #000;
+    color: #fff;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .shubhu-map-root *,
+  .shubhu-map-root *::before,
+  .shubhu-map-root *::after {
+    box-sizing: border-box;
+  }
+
+  .shubhu-map-root button,
+  .shubhu-map-root a {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  .shubhu-map-root :focus-visible {
+    outline: 2px solid var(--map-accent);
+    outline-offset: 2px;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Scroller                                                          */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-scroll {
+    position: relative;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    background: #06161b;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .shubhu-map-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shubhu-map-scroll.is-locked {
+    overflow: hidden;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Condensed sticky bar (appears once the hero has scrolled away)    */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-topbar {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: calc(env(safe-area-inset-top, 0px) + 60px);
+    padding: env(safe-area-inset-top, 0px) 18px 0 8px;
+    background: var(--map-bar-bg, var(--map-bg));
+    border-bottom: 1px solid rgba(0, 0, 0, 0.16);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-8px);
+    transition:
+      opacity 160ms ease,
+      transform 160ms ease,
+      background-color 120ms linear;
+    will-change: opacity, transform;
+  }
+
+  .shubhu-map-topbar.is-visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  .shubhu-map-topbar-back,
+  .shubhu-map-topbar-share {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    transition: background 140ms ease;
+  }
+
+  .shubhu-map-topbar-back:active,
+  .shubhu-map-topbar-share:active {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .shubhu-map-topbar-back svg {
+    width: 23px;
+    height: 23px;
+    stroke-width: 2.2;
+  }
+
+  .shubhu-map-topbar-share svg {
+    width: 21px;
+    height: 21px;
+    stroke-width: 2;
+  }
+
+  .shubhu-map-topbar-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.005em;
+    color: #fff;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Loading / error states                                            */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 100%;
+    padding: 90px 26px;
+    background: #06161b;
+    color: rgba(255, 255, 255, 0.66);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  .shubhu-map-spinner {
+    width: 32px;
+    height: 32px;
+    border: 2px solid rgba(255, 255, 255, 0.16);
+    border-top-color: var(--map-accent);
+    border-radius: 50%;
+    animation: shubhu-map-spin 800ms linear infinite;
+  }
+
+  .shubhu-map-state-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 40px;
+    margin-bottom: 10px;
+    padding: 0 16px 0 12px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .shubhu-map-state-back svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .shubhu-map-state-icon {
+    width: 46px;
+    height: 46px;
+    color: rgba(255, 255, 255, 0.34);
+  }
+
+  .shubhu-map-state-title {
+    margin: 2px 0 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 600;
+    color: #fff;
+  }
+
+  .shubhu-map-state-sub {
+    margin: 0;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.55);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Chapters (the two-colour page wash)                               */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-teal {
+    position: relative;
+    display: flow-root;
+    /* Teal wash: lightest at the very top, settles to the card tone, then
+       blends into the warm brown chapter across its last 220px. */
+    background: linear-gradient(
+      180deg,
+      var(--map-bg-top) 0px,
+      var(--map-bg) 560px,
+      var(--map-bg) calc(100% - 220px),
+      var(--map-warm-top) 100%
+    );
+  }
+
+  .shubhu-map-warm {
+    position: relative;
+    /* flow-root keeps the first section's rule margin inside the brown
+       chapter, so no scroll-background strip can open between the two. */
+    display: flow-root;
+    padding-bottom: calc(var(--mobile-chrome-height) + 36px);
+    background: linear-gradient(
+      180deg,
+      var(--map-warm-top) 0px,
+      var(--map-warm) 240px,
+      var(--map-warm-deep) 100%
+    );
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Hero                                                              */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-hero {
+    position: relative;
+    height: 140vw;
+    max-height: 600px;
+    overflow: hidden;
+  }
+
+  .shubhu-map-hero-media {
+    position: absolute;
+    inset: 0;
+  }
+
+  .shubhu-map-hero-media img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 20%;
+  }
+
+  /* Scrim: keeps the orbs readable at the top and melts the portrait into
+     the page wash behind the title + buttons. */
+  .shubhu-map-hero::after {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(
+        180deg,
+        rgba(5, 16, 20, 0.26) 0%,
+        rgba(5, 16, 20, 0) 15%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(6, 20, 25, 0) 38%,
+        color-mix(in srgb, var(--map-bg) 58%, transparent) 60%,
+        var(--map-bg) 86%
+      );
+    content: "";
+    pointer-events: none;
+  }
+
+  .shubhu-map-hero-top {
+    position: absolute;
+    top: calc(env(safe-area-inset-top, 0px) + 14px);
+    right: 16px;
+    left: 16px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .shubhu-map-orb {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(10, 26, 31, 0.52);
+    color: #fff;
+    cursor: pointer;
+    transition:
+      background 140ms ease,
+      transform 140ms ease;
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    backdrop-filter: blur(14px) saturate(140%);
+  }
+
+  .shubhu-map-orb svg {
+    width: 22px;
+    height: 22px;
+    stroke-width: 2.2;
+  }
+
+  .shubhu-map-orb:active {
+    background: rgba(10, 26, 31, 0.72);
+    transform: scale(0.94);
+  }
+
+  .shubhu-map-hero-info {
+    position: absolute;
+    right: 22px;
+    bottom: 6px;
+    left: 26px;
+    z-index: 3;
+  }
+
+  .shubhu-map-name {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(40px, 12vw, 50px);
+    font-weight: 800;
+    line-height: 1.02;
+    letter-spacing: 0.008em;
+    color: #fff;
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.22);
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+  }
+
+  .shubhu-map-kicker {
+    margin: 20px 0 0;
+    overflow: hidden;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 18px;
+    letter-spacing: 0.17em;
+    color: rgba(255, 255, 255, 0.6);
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Primary actions                                                   */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-actions {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 20px 22px 0 23px;
+  }
+
+  .shubhu-map-pill {
+    display: inline-flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-width: 0;
+    height: 52px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--map-accent);
+    color: var(--map-accent-ink);
+    font-family: var(--font-display);
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.004em;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      transform 130ms ease,
+      filter 130ms ease;
+  }
+
+  .shubhu-map-pill svg {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+  }
+
+  .shubhu-map-pill:active {
+    filter: brightness(0.95);
+    transform: scale(0.965);
+  }
+
+  .shubhu-map-pill:disabled {
+    opacity: 0.55;
+  }
+
+  .shubhu-map-pill-follow {
+    flex: 0 0 48px;
+    width: 48px;
+    padding: 0;
+  }
+
+  .shubhu-map-pill-follow svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .shubhu-map-pill-follow.is-on svg {
+    fill: currentColor;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Latest release card                                               */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-latest {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin: 20px var(--map-media-pad) 0;
+    padding: 14px 13px;
+    border-radius: 24px;
+    /* The card sits a touch darker than the wash behind it, like the ref. */
+    background: color-mix(in srgb, var(--map-bg) 84%, #000);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.03),
+      0 12px 28px rgba(0, 0, 0, 0.14);
+  }
+
+  .shubhu-map-latest-main {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 13px;
+    min-width: 0;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .shubhu-map-latest-art {
+    position: relative;
+    flex: 0 0 84px;
+    width: 84px;
+    height: 84px;
+    overflow: hidden;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
+  }
+
+  .shubhu-map-latest-art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .shubhu-map-latest-art-fallback {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: rgba(255, 255, 255, 0.42);
+  }
+
+  .shubhu-map-latest-art-fallback svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .shubhu-map-latest-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .shubhu-map-latest-kind {
+    display: block;
+    overflow: hidden;
+    font-size: 14.5px;
+    font-weight: 500;
+    line-height: 19px;
+    color: rgba(255, 255, 255, 0.68);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-latest-title {
+    display: -webkit-box;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-size: 23px;
+    font-weight: 700;
+    line-height: 1.13;
+    letter-spacing: -0.012em;
+    color: #fff;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .shubhu-map-latest-note {
+    display: block;
+    margin-top: 2px;
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 17px;
+    color: rgba(255, 255, 255, 0.48);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-latest-plus {
+    display: grid;
+    flex: 0 0 46px;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    margin-left: 10px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    border-radius: 50%;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    transition:
+      background 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      transform 140ms ease;
+  }
+
+  .shubhu-map-latest-plus svg {
+    width: 22px;
+    height: 22px;
+    stroke-width: 2;
+  }
+
+  .shubhu-map-latest-plus:active {
+    background: rgba(255, 255, 255, 0.08);
+    transform: scale(0.94);
+  }
+
+  .shubhu-map-latest-plus.is-on {
+    border-color: var(--map-accent);
+    background: color-mix(in srgb, var(--map-accent) 20%, transparent);
+    color: var(--map-accent);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Sections, rules and headings                                      */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-section {
+    position: relative;
+    padding: 0 var(--map-pad);
+  }
+
+  .shubhu-map-rule {
+    height: 1px;
+    margin: 20px -6px 22px;
+    background: rgba(255, 255, 255, 0.085);
+  }
+
+  .shubhu-map-rule-warm {
+    background: rgba(255, 255, 255, 0.075);
+  }
+
+  .shubhu-map-topsongs .shubhu-map-rule {
+    margin-top: 24px;
+    margin-bottom: 23px;
+  }
+
+  .shubhu-map-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .shubhu-map-heading {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 20px;
+    letter-spacing: 0.165em;
+    color: #fff;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-showall {
+    flex: 0 0 auto;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: var(--map-accent);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 20px;
+    letter-spacing: 0;
+    cursor: pointer;
+  }
+
+  .shubhu-map-showall:active {
+    opacity: 0.7;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Explicit badge                                                    */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-e {
+    display: inline-grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 3.5px;
+    background: rgba(255, 255, 255, 0.2);
+    color: rgba(255, 255, 255, 0.84);
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Top Songs rows                                                    */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-tracklist {
+    margin: 0 -6px;
+    padding: 0;
+  }
+
+  .shubhu-map-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 69px;
+    padding: 9px 0;
+  }
+
+  /* Divider starts under the text (not under the artwork), like the ref. */
+  .shubhu-map-row::after {
+    position: absolute;
+    right: 9px;
+    bottom: 0;
+    left: 66px;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.085);
+    content: "";
+    pointer-events: none;
+  }
+
+  .shubhu-map-row-main {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .shubhu-map-row-art {
+    position: relative;
+    flex: 0 0 51px;
+    width: 51px;
+    height: 51px;
+    overflow: hidden;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  }
+
+  .shubhu-map-row-art {
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.04));
+  }
+
+  .shubhu-map-row-art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    animation: shubhu-art-fade-in 260ms ease-out both;
+  }
+
+  .shubhu-map-row-art-fallback {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: rgba(255, 255, 255, 0.42);
+  }
+
+  .shubhu-map-row-art-fallback svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .shubhu-map-row-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .shubhu-map-row-title {
+    overflow: hidden;
+    font-size: 16.5px;
+    font-weight: 500;
+    line-height: 21px;
+    letter-spacing: -0.006em;
+    color: #fff;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-row-sub {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 18px;
+    color: rgba(255, 255, 255, 0.56);
+  }
+
+  .shubhu-map-row-artist {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-row-now {
+    flex: 0 0 auto;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--map-accent);
+  }
+
+  .shubhu-map-row-dur {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-row.is-current .shubhu-map-row-title {
+    color: var(--map-accent);
+  }
+
+  .shubhu-map-row-more {
+    display: grid;
+    flex: 0 0 40px;
+    place-items: center;
+    width: 40px;
+    height: 44px;
+    margin-right: -4px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.92);
+    cursor: pointer;
+    transition: background 140ms ease;
+  }
+
+  .shubhu-map-row-more:active {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .shubhu-map-row-more svg {
+    width: 22px;
+    height: 22px;
+    stroke-width: 2.3;
+  }
+
+  /* On the page's Top Songs preview the rows stop short of the right edge
+     (the "⋯" sits around x=325 on a 390px phone, divider ends near x=335),
+     matching the reference rather than stretching to full width. */
+  .shubhu-map-tracklist .shubhu-map-row-more {
+    margin-right: 30px;
+  }
+
+  .shubhu-map-tracklist .shubhu-map-row::after {
+    right: 40px;
+    left: 63px;
+  }
+
+  /* Top Songs on the page: 5 rows per column, scrolling sideways through
+     columns. One full column shows, plus ~10% of the next column's thumbnail. */
+  .shubhu-map-topsongs .shubhu-map-tracklist {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(5, auto);
+    grid-auto-columns: calc(100vw - 34px);
+    column-gap: 14px;
+    margin: 0 calc(-1 * var(--map-pad)) 0 -6px;
+    padding: 0 var(--map-pad) 0 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    scroll-padding-left: 0;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-tracklist::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 68px;
+    padding: 8px 0;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row-main {
+    flex-direction: row;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row-art {
+    flex: 0 0 54px;
+    width: 54px;
+    height: 54px;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row-art-fallback svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row-text {
+    flex: 1 1 auto;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row-title {
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 21px;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row-sub {
+    gap: 6px;
+    font-size: 13.5px;
+    line-height: 18px;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row::after {
+    right: 0;
+    bottom: 0;
+    left: 65px;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row-more {
+    flex: 0 0 34px;
+    width: 34px;
+    height: 40px;
+    margin: 0 -4px 0 0;
+    background: transparent;
+  }
+
+  .shubhu-map-topsongs .shubhu-map-row-more svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Release rails (Albums / Singles & EPs) — one scrollable row       */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-relrail {
+    display: flex;
+    gap: var(--map-gap);
+    margin: 0 calc(-1 * var(--map-pad)) 0 -6px;
+    padding: 0 var(--map-pad) 0 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    scroll-padding-left: 0;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .shubhu-map-relrail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shubhu-map-relrail .shubhu-map-rel {
+    flex: 0 0 var(--map-tile);
+    width: var(--map-tile);
+    scroll-snap-align: start;
+  }
+
+  .shubhu-map-rel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .shubhu-map-rel-art {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.07);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+  }
+
+  .shubhu-map-rel-art:active {
+    transform: scale(0.985);
+  }
+
+  .shubhu-map-rel-art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .shubhu-map-rel-fallback {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: rgba(255, 255, 255, 0.4);
+  }
+
+  .shubhu-map-rel-fallback svg {
+    width: 30%;
+    height: 30%;
+  }
+
+  .shubhu-map-rel-title {
+    margin: 13px 0 0;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 21px;
+    letter-spacing: -0.004em;
+    color: #fff;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-rel-meta {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 3px 0 0;
+    overflow: hidden;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 19px;
+    color: rgba(255, 255, 255, 0.56);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Horizontal rails (Featured On, Playlists by, Fans)                */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-rail {
+    display: flex;
+    gap: var(--map-gap);
+    margin: 0 calc(-1 * var(--map-pad)) 0 -6px;
+    padding: 0 var(--map-pad) 0 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    scroll-padding-left: 0;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .shubhu-map-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shubhu-map-card {
+    display: flex;
+    flex: 0 0 var(--map-tile);
+    flex-direction: column;
+    width: var(--map-tile);
+    color: inherit;
+    text-decoration: none;
+    scroll-snap-align: start;
+  }
+
+  .shubhu-map-card-art {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.07);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+  }
+
+  .shubhu-map-card-art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .shubhu-map-card-art:active {
+    transform: scale(0.985);
+  }
+
+  .shubhu-map-card-title {
+    display: block;
+    margin-top: 13px;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 21px;
+    letter-spacing: -0.018em;
+    color: #fff;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-card-sub {
+    display: block;
+    margin-top: 3px;
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    letter-spacing: -0.008em;
+    color: rgba(255, 255, 255, 0.54);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Fallback tile for community playlists without a usable cover: a slightly
+     recessed card with the peach three-line list glyph, right in the middle. */
+  .shubhu-map-pl-ph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    /* Slight darkening over the card base so placeholder covers sit a hair
+       below the surrounding wash, like the reference. */
+    background: rgba(0, 0, 0, 0.17);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+  }
+
+  .shubhu-map-pl-glyph {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    width: 28px;
+  }
+
+  .shubhu-map-pl-glyph i {
+    display: block;
+    height: 4.5px;
+    border-radius: 999px;
+    background: var(--map-peach);
+  }
+
+  .shubhu-map-pl-glyph i:nth-child(1) {
+    width: 28px;
+  }
+
+  .shubhu-map-pl-glyph i:nth-child(2) {
+    width: 28px;
+  }
+
+  .shubhu-map-pl-glyph i:nth-child(3) {
+    width: 20px;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Fans might also like                                              */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-rail-fans {
+    align-items: flex-start;
+  }
+
+  .shubhu-map-fan {
+    display: flex;
+    flex: 0 0 var(--map-tile);
+    flex-direction: column;
+    align-items: center;
+    width: var(--map-tile);
+    color: inherit;
+    text-align: center;
+    text-decoration: none;
+    scroll-snap-align: start;
+  }
+
+  .shubhu-map-fan-art {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.07);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+  }
+
+  .shubhu-map-fan-art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .shubhu-map-fan-art:active {
+    transform: scale(0.985);
+  }
+
+  .shubhu-map-fan-fallback {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: rgba(255, 255, 255, 0.4);
+  }
+
+  .shubhu-map-fan-fallback svg {
+    width: 34%;
+    height: 34%;
+  }
+
+  .shubhu-map-fan-name {
+    display: block;
+    max-width: 100%;
+    margin-top: 11px;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 21px;
+    letter-spacing: -0.004em;
+    color: #fff;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-fan-sub {
+    display: block;
+    max-width: 100%;
+    margin-top: 2px;
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    color: rgba(255, 255, 255, 0.54);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* About the artist                                                  */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-about-text {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 400;
+    line-height: 25px;
+    letter-spacing: -0.003em;
+    color: rgba(255, 255, 255, 0.62);
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  .shubhu-map-about-text.is-open {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+  }
+
+  .shubhu-map-about-toggle {
+    margin-top: 9px;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: var(--map-peach);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 20px;
+    cursor: pointer;
+  }
+
+  .shubhu-map-about-toggle:active {
+    opacity: 0.7;
+  }
+
+  .shubhu-map-facts {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 13px;
+    margin-top: 18px;
+  }
+
+  .shubhu-map-fact {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: 38px;
+    padding: 0 17px 0 14px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.02);
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1;
+    color: #fff;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-fact svg {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    color: rgba(255, 255, 255, 0.5);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Show-all overlay ("Singles & EPs", "Top Songs")                   */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 32;
+    background: #000;
+    color: #fff;
+    animation: shubhu-map-overlay-in 200ms ease both;
+  }
+
+  .shubhu-map-overlay-scroll {
+    width: 100%;
+    height: 100%;
+    padding: calc(env(safe-area-inset-top, 0px) + 16px) var(--map-media-pad)
+      calc(var(--mobile-chrome-height) + 30px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .shubhu-map-overlay-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shubhu-map-overlay-top {
+    display: flex;
+    align-items: center;
+  }
+
+  .shubhu-map-orb-solid {
+    width: 50px;
+    height: 50px;
+    background: #232325;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .shubhu-map-orb-solid svg {
+    width: 23px;
+    height: 23px;
+  }
+
+  .shubhu-map-orb-solid:active {
+    background: #303033;
+  }
+
+  .shubhu-map-overlay-title {
+    margin: 27px 0 0;
+    font-family: var(--font-display);
+    font-size: clamp(32px, 9vw, 40px);
+    font-weight: 700;
+    line-height: 1.08;
+    letter-spacing: -0.014em;
+    color: #fff;
+    overflow-wrap: anywhere;
+  }
+
+  .shubhu-map-overlay-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+    row-gap: 10px;
+    margin-top: 14px;
+  }
+
+  .shubhu-map-overlay-grid .shubhu-map-rel-art {
+    border-radius: 14px;
+    background: #151517;
+    box-shadow: none;
+  }
+
+  .shubhu-map-overlay-grid .shubhu-map-rel-title {
+    margin-top: 13px;
+    font-size: 16px;
+  }
+
+  .shubhu-map-overlay-grid .shubhu-map-rel-meta {
+    margin-top: 2px;
+  }
+
+  .shubhu-map-overlay-list {
+    margin-top: 14px;
+  }
+
+  .shubhu-map-overlay-list .shubhu-map-row::after {
+    right: 0;
+    left: 63px;
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Show-all "Top songs" page (hero + list)                           */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-overlay-scroll.shubhu-map-ts-scroll {
+    padding: 0 0 calc(var(--mobile-chrome-height) + 30px);
+  }
+
+  .shubhu-map-ts-hero {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 432px;
+    padding: calc(env(safe-area-inset-top, 0px) + 14px) var(--map-media-pad) 0;
+    overflow: hidden;
+    background: #0b0c0e;
+  }
+
+  .shubhu-map-ts-hero-media {
+    position: absolute;
+    inset: 0;
+  }
+
+  .shubhu-map-ts-hero-media img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .shubhu-map-ts-hero-shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.34) 0%,
+      rgba(0, 0, 0, 0.04) 30%,
+      rgba(0, 0, 0, 0.5) 66%,
+      #000 100%
+    );
+  }
+
+  .shubhu-map-ts-top {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .shubhu-map-ts-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 50px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: rgba(18, 18, 20, 0.72);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+
+  .shubhu-map-ts-tool {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+  }
+
+  .shubhu-map-ts-tool:active {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .shubhu-map-ts-tool svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .shubhu-map-ts-menu {
+    position: absolute;
+    top: calc(env(safe-area-inset-top, 0px) + 68px);
+    right: var(--map-media-pad);
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    min-width: 172px;
+    padding: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 16px;
+    background: rgba(24, 24, 27, 0.96);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+
+  .shubhu-map-ts-menu button {
+    padding: 11px 14px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 15px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .shubhu-map-ts-menu button:active {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .shubhu-map-ts-hero-body {
+    position: relative;
+    z-index: 2;
+    margin-top: auto;
+    padding-top: 130px;
+    text-align: center;
+  }
+
+  .shubhu-map-ts-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(36px, 11vw, 46px);
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    color: #fff;
+  }
+
+  .shubhu-map-ts-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 20px;
+  }
+
+  .shubhu-map-ts-play {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 52px;
+    padding: 0 28px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--map-accent);
+    color: var(--map-accent-ink);
+    font-family: var(--font-sans);
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .shubhu-map-ts-play svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .shubhu-map-ts-round {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--map-accent);
+    color: var(--map-accent-ink);
+    cursor: pointer;
+  }
+
+  .shubhu-map-ts-round svg {
+    width: 22px;
+    height: 22px;
+    stroke-width: 2.2;
+  }
+
+  .shubhu-map-ts-play:active,
+  .shubhu-map-ts-round:active {
+    transform: scale(0.96);
+  }
+
+  .shubhu-map-ts-play:disabled,
+  .shubhu-map-ts-round:disabled {
+    opacity: 0.45;
+  }
+
+  .shubhu-map-ts-body {
+    padding: 0 var(--map-media-pad) 20px;
+  }
+
+  .shubhu-map-ts-meta {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 18px;
+    letter-spacing: 0.16em;
+    color: rgba(255, 255, 255, 0.62);
+    text-align: center;
+    text-transform: uppercase;
+  }
+
+  .shubhu-map-ts-list {
+    margin-top: 18px;
+  }
+
+  .shubhu-map-ts-list .shubhu-map-row-art {
+    flex: 0 0 56px;
+    width: 56px;
+    height: 56px;
+    border-radius: 13px;
+  }
+
+  .shubhu-map-ts-list .shubhu-map-row::after {
+    right: 0;
+    left: 68px;
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  .shubhu-map-ts-list .shubhu-map-row-sub {
+    gap: 6px;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Track menu bottom sheet (portalled to <body>)                     */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-sheet-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+
+  .shubhu-map-sheet-scrim {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: rgba(0, 0, 0, 0.58);
+    cursor: default;
+    animation: shubhu-map-fade 180ms ease both;
+  }
+
+  .shubhu-map-sheet {
+    position: relative;
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-radius: 26px 26px 0 0;
+    background: #1b1d20;
+    color: #fff;
+    font-family: var(--font-sans);
+    box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.55);
+    animation: shubhu-map-sheet-up 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .shubhu-map-sheet-grab {
+    display: block;
+    width: 38px;
+    height: 4px;
+    margin: 2px auto 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .shubhu-map-sheet-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .shubhu-map-sheet-art {
+    flex: 0 0 48px;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .shubhu-map-sheet-art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .shubhu-map-sheet-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .shubhu-map-sheet-title {
+    overflow: hidden;
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 21px;
+    color: #fff;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-sheet-artist {
+    overflow: hidden;
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 18px;
+    color: rgba(255, 255, 255, 0.56);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-map-sheet-actions {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 0;
+  }
+
+  .shubhu-map-sheet-actions button {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    height: 52px;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 15.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .shubhu-map-sheet-actions button:active {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .shubhu-map-sheet-actions button svg {
+    flex: 0 0 auto;
+    width: 21px;
+    height: 21px;
+    color: rgba(255, 255, 255, 0.74);
+  }
+
+  .shubhu-map-sheet-actions button.is-on {
+    color: var(--sheet-accent, var(--map-accent));
+  }
+
+  .shubhu-map-sheet-actions button.is-on svg {
+    color: var(--sheet-accent, var(--map-accent));
+  }
+
+  .shubhu-map-sheet-cancel {
+    width: 100%;
+    height: 48px;
+    margin-top: 4px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .shubhu-map-sheet-cancel:active {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Toast (portalled to <body>; floats above the phone dock)          */
+  /* ---------------------------------------------------------------- */
+
+  .shubhu-map-toast {
+    position: fixed;
+    bottom: calc(var(--mobile-chrome-height, 158px) + 14px);
+    left: 50%;
+    z-index: 90;
+    max-width: calc(100vw - 40px);
+    padding: 10px 18px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    background: rgba(16, 20, 22, 0.94);
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+    transform: translateX(-50%);
+    animation: shubhu-map-toast-in 180ms ease both;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Keyframes                                                           */
+/* ------------------------------------------------------------------ */
+
+@keyframes shubhu-map-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes shubhu-map-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shubhu-map-overlay-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shubhu-map-sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes shubhu-map-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (max-width: 639.98px) {
+  .shubhu-map-root.no-motion *,
+  .shubhu-map-root.no-motion *::before,
+  .shubhu-map-root.no-motion *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-map-root *,
+  .shubhu-map-root *::before,
+  .shubhu-map-root *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+}
+
+@keyframes shubhu-art-fade-in {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-map-row-art img {
+    animation: none;
+  }
+}

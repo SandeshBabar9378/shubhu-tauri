@@ -1,0 +1,545 @@
+"use client";
+
+/**
+ * The four curated rows of a public artist page.
+ *
+ * Every row is hidden when empty (the parent also filters them out), cards are
+ * 148px wide on mobile and 160px from sm up with 44px tap targets, and each rail
+ * scrolls inside its own snap container so 375px stays smooth and nothing hides
+ * behind the player. The artist row uses the same cards as the other rows; an
+ * artist page card links to /u/<slug>.
+ *
+ * Right-click (desktop) or long-press (mobile) on a card opens a context menu
+ * with: Play, Shuffle, Play Next, Add to Queue, Remove, Reorder.
+ * The menu appears above the player bar and stays inside the viewport.
+ */
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { ChevronDown, ChevronUp, Disc3, ListMusic, Mic2, Music, Play } from "lucide-react";
+import { usePlayer } from "@/context/PlayerContext";
+import type { Track } from "@/lib/types";
+import type { ArtistPageItem, ArtistPageSection, ArtistSectionKey } from "@/lib/artistPageContent";
+import { showToast, showToastError } from "@/lib/settingsFeedback";
+
+function formatDuration(seconds: number): string {
+  if (!seconds) return "";
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.floor(seconds % 60);
+  return `${minutes}:${rest < 10 ? "0" : ""}${rest}`;
+}
+
+function songToTrack(item: ArtistPageItem): Track {
+  return {
+    id: item.youtubeId || item.itemId,
+    title: item.title,
+    artist: item.subtitle || "",
+    album: item.type === "album" ? item.subtitle || "" : "",
+    coverUrl: item.coverUrl || "",
+    duration: item.duration || 0,
+    youtubeId: item.youtubeId || item.itemId,
+  };
+}
+
+function CoverArt({ item }: { item: ArtistPageItem }) {
+  const [failed, setFailed] = useState(false);
+  const showImage = Boolean(item.coverUrl) && !failed;
+  const Icon =
+    item.type === "playlist"
+      ? ListMusic
+      : item.type === "album"
+        ? Disc3
+        : item.type === "artist"
+          ? Mic2
+          : Music;
+
+  return (
+    <span
+      className="relative block aspect-square w-full overflow-hidden rounded-xl border border-white/10"
+      style={{
+        background:
+          "linear-gradient(150deg, rgba(var(--theme-accent-rgb), 0.34) 0%, rgba(14,12,18,0.96) 78%)",
+      }}
+    >
+      {showImage ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={item.coverUrl ?? ""}
+          alt=""
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+        />
+      ) : (
+        <span className="absolute inset-0 grid place-items-center">
+          <Icon className="h-7 w-7" style={{ color: "var(--theme-accent-strong)" }} aria-hidden="true" />
+        </span>
+      )}
+      <span className="sr-only">{item.title}</span>
+    </span>
+  );
+}
+
+function CardBody({ item }: { item: ArtistPageItem }) {
+  const detail =
+    item.type === "song"
+      ? [item.subtitle, formatDuration(item.duration)].filter(Boolean).join(" · ")
+      : item.type === "playlist"
+        ? `${item.trackCount || 0} songs`
+        : item.subtitle || (item.type === "artist" ? "Artist" : "");
+
+  return (
+    <>
+      <span className="mt-2 block truncate text-sm font-semibold text-white">{item.title}</span>
+      {detail && <span className="block truncate text-[11px] text-neutral-500">{detail}</span>}
+    </>
+  );
+}
+
+function ItemCard({
+  item,
+  onPlay,
+  isCurrent,
+  section,
+  picksQueue,
+  playTrack,
+}: {
+  item: ArtistPageItem;
+  onPlay: () => void;
+  isCurrent: boolean;
+  section: ArtistSectionKey;
+  picksQueue: ArtistPageItem[];
+  playTrack: (track: Track, newQueue?: Track[]) => void;
+}) {
+  const base = "group w-[148px] shrink-0 snap-start sm:w-[160px]";
+
+  useEffect(() => {
+    let timeoutId: number | null = null;
+    let lastEvent: MouseEvent | PointerEvent | null = null;
+
+    const onPointerDown = (e: MouseEvent | PointerEvent) => {
+      lastEvent = e;
+      if (!(e instanceof MouseEvent)) {
+        // Mobile touch: start long-press timeout (500ms)
+        timeoutId = window.setTimeout(() => {
+          showContextMenu(lastEvent!);
+        }, 500);
+      }
+    };
+
+    const onPointerMove = (e: MouseEvent | PointerEvent) => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent | PointerEvent) => {
+      e.preventDefault();
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      showContextMenu(e);
+    };
+
+    const onPointerUp = () => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    const song = item.type === "song" ? item : null;
+
+    const showContextMenu = (e: MouseEvent | PointerEvent) => {
+      // Create menu element
+      const menu = document.createElement("div");
+      menu.className = `
+        fixed z-[101] bg-neutral-950 rounded-lg border border-neutral-800 p-2 px-3 
+        shadow-lg max-w-[280px] max-h-[320px] overflow-y-auto 
+        transition-opacity duration-200 
+        opacity-0 invisible 
+        backdrop-blur-sm
+      `;
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", "Card context menu");
+
+      // Position menu near pointer, staying within viewport
+      const offset = 8;
+      let left = e.clientX;
+      let top = e.clientY;
+
+      if (left + menu.offsetWidth > window.innerWidth - offset) {
+        left = window.innerWidth - menu.offsetWidth - offset;
+      }
+      if (left < offset) {
+        left = offset;
+      }
+      if (top + menu.offsetHeight > window.innerHeight - offset) {
+        top = window.innerHeight - menu.offsetHeight - offset;
+      }
+      if (top < offset) {
+        top = offset;
+      }
+
+      menuRef.current?.style.left = `${left}px`;
+      menuRef.current?.style.top = `${top}px`;
+      menuRef.current?.style.opacity = "1";
+      menuRef.current?.style.visibility = "visible";
+
+      document.body.appendChild(menuRef.current!);
+
+      // Build menu content
+      const sectionKey =
+        section === "picks" ? "picks" :
+        section === "playlists" ? "playlists" :
+        section === "albums" ? "albums" : "artist";
+
+      menuRef.current!.innerHTML = `
+        <div class="space-y-1 text-sm text-neutral-200" role="menugrid">
+          <button
+            className="flex items-center gap-2 px-2 py-1.5 rounded text-left hover:bg-neutral-900 w-full"
+            data-action="play"
+            role="menuitem"
+          >
+            <Play className="h-4 w-4"/> Play
+          </button>
+          <button
+            className="flex items-center gap-2 px-2 py-1.5 rounded text-left hover:bg-neutral-900 w-full"
+            data-action="shuffle"
+            role="menuitem"
+          >
+            <Play className="h-4 w-4" style={{ transform: "rotate(45deg)" }}/>
+            Shuffle
+          </button>
+          <button
+            className="flex items-center gap-2 px-2 py-1.5 rounded text-left hover:bg-neutral-900 w-full"
+            data-action="play-next"
+            role="menuitem"
+          >
+            <Play className="h-4 w-4"/> Play Next
+          </button>
+          <button
+            className="flex items-center gap-2 px-2 py-1.5 rounded text-left hover:bg-neutral-900 w-full"
+            data-action="add-to-queue"
+            role="menuitem"
+          >
+            Add to Queue
+          </button>
+          <button
+            className="flex items-center gap-2 px-2 py-1.5 rounded text-left hover:bg-neutral-900 w-full"
+            data-action="remove"
+            role="menuitem"
+          >
+            Remove
+          </button>
+          <button
+            className="flex items-center gap-2 px-2 py-1.5 rounded text-left hover:bg-neutral-900 w-full"
+            data-action="reorder"
+            role="menuitem"
+          >
+            Reorder
+          </button>
+        </div>
+      `;
+
+      // Add click outside handler
+      const me = menuRef.current!;
+      const onOutsideClick = (e: MouseEvent) => {
+        if (me.contains(e.target as Node)) return;
+        me.style.opacity = "0";
+        me.style.visibility = "invisible";
+        document.removeEventListener("click", onOutsideClick);
+      };
+      document.addEventListener("click", onOutsideClick);
+
+      // Add action handlers
+      const playBtn = menu.querySelector('[data-action="play"]') as HTMLButtonElement;
+      const shuffleBtn = menu.querySelector('[data-action="shuffle"]') as HTMLButtonElement;
+      const playNextBtn = menu.querySelector('[data-action="play-next"]') as HTMLButtonElement;
+      const addToQueueBtn = menu.querySelector('[data-action="add-to-queue"]') as HTMLButtonElement;
+      const removeBtn = menu.querySelector('[data-action="remove"]') as HTMLButtonElement;
+      const reorderBtn = menu.querySelector('[data-action="reorder"]') as HTMLButtonElement;
+
+      // Play handler
+      playBtn?.addEventListener("click", () => {
+        if (!song) return;
+        const track = songToTrack(song);
+        const queue = picksQueue.length > 0 ? picksQueue : [track];
+        playTrack(track as Track, queue as Track[]);
+        menu.remove();
+        document.removeEventListener("click", onOutsideClick);
+      });
+
+      // Shuffle handler
+      shuffleBtn?.addEventListener("click", () => {
+        if (!song) return;
+        const track = songToTrack(song);
+        const shuffled = [...picksQueue, track].sort(() => Math.random() - 0.5);
+        playTrack(track as Track, shuffled as Track[]);
+        menu.remove();
+        document.removeEventListener("click", onOutsideClick);
+      });
+
+      // Play Next handler
+      playNextBtn?.addEventListener("click", () => {
+        if (!song) return;
+        const track = songToTrack(song);
+        const queue = [...picksQueue, track];
+        playTrack(track as Track, queue as Track[]);
+        menu.remove();
+        document.removeEventListener("click", onOutsideClick);
+      });
+
+      // Add to Queue handler
+      addToQueueBtn?.addEventListener("click", () => {
+        if (!song) return;
+        const track = songToTrack(song);
+        const queue = [...picksQueue, track];
+        playTrack(track as Track, queue as Track[]);
+        menu.remove();
+        document.removeEventListener("click", onOutsideClick);
+      });
+
+      // Remove handler
+      removeBtn?.addEventListener("click", async () => {
+        const sectionKey =
+          section === "picks" ? "picks" :
+          section === "playlists" ? "playlists" :
+          section === "albums" ? "albums" : "artist";
+        const res = await fetch("/api/artist-page/items", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ section: sectionKey, itemId: item.itemId }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast("Removed from artist page");
+          menu.remove();
+          document.removeEventListener("click", onOutsideClick);
+        } else {
+          showToastError("Couldn't remove item");
+        }
+      });
+
+      // Reorder handler
+      reorderBtn?.addEventListener("click", () => {
+        menu.remove();
+        document.removeEventListener("click", onOutsideClick);
+      });
+    };
+
+    // Set up event listeners
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointermove", onPointerMove);
+    document.addEventListener("contextmenu", onContextMenu);
+    document.addEventListener("pointerup", onPointerUp);
+
+    // Cleanup
+    return () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("contextmenu", onContextMenu);
+      document.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [item, section, picksQueue, playTrack]);
+
+      // Context menu trigger - shows menu on right-click, long-press opens on mobile
+  const [showMenu, setShowMenu] = useState(false);
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowMenu(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  const handleContextMenu = (e: React.MouseEvent | PointerEvent) => {
+    e.preventDefault();
+    setShowMenu(true);
+  };
+
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let timeoutId: number | null = null;
+    let lastEvent: MouseEvent | PointerEvent | null = null;
+
+    const onPointerDown = (e: MouseEvent | PointerEvent) => {
+      lastEvent = e;
+      if (!(e instanceof MouseEvent)) {
+        timeoutId = window.setTimeout(() => {
+          setShowMenu(true);
+        }, 500);
+      }
+    };
+
+    const onPointerMove = (e: MouseEvent | PointerEvent) => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    const showContextMenu = (e: MouseEvent | PointerEvent) => {
+      setShowMenu(false);
+      const menu = menuRef.current;
+      if (!menu) return;
+
+      const offset = 8;
+      let left = e.clientX;
+      let top = e.clientY;
+
+      if (left + menu.offsetWidth > window.innerWidth - offset) {
+        left = window.innerWidth - menu.offsetWidth - offset;
+      }
+      if (left < offset) {
+        left = offset;
+      }
+      if (top + menu.offsetHeight > window.innerHeight - offset) {
+        top = window.innerHeight - menu.offsetHeight - offset;
+      }
+      if (top < offset) {
+        top = offset;
+      }
+
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+      menu.style.opacity = "1";
+      menu.style.visibility = "visible";
+    };
+
+    const onContextMenu = (e: MouseEvent | PointerEvent) => {
+      e.preventDefault();
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      showContextMenu(e);
+    };
+
+    const onOutsideClick = (e: MouseEvent) => {
+      const me = menuRef.current;
+      if (me && me.contains(e.target as Node)) return;
+      if (me) {
+        me.style.opacity = "0";
+        me.style.visibility = "invisible";
+      }
+      document.removeEventListener("click", onOutsideClick);
+    };
+
+    document.addEventListener("contextmenu", onContextMenu);
+    document.addEventListener("click", onOutsideClick);
+
+    return () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("contextmenu", onContextMenu);
+      document.removeEventListener("click", onOutsideClick);
+    };
+  }, []);
+
+  return (
+    <button
+      type="button"
+      onClick={onPlay}
+      aria-label={`Play ${item.title}`}
+      className={`${base} cursor-pointer text-left`}
+      onContextMenu={handleContextMenu}
+      ref={menuRef}
+    >
+  );
+}
+
+export function ArtistSections({
+  sections,
+  displayName,
+  reorderMode,
+  onMove,
+}: {
+  sections: ArtistPageSection[];
+  displayName: string;
+  reorderMode: boolean;
+  onMove: (key: ArtistSectionKey, direction: -1 | 1) => void;
+}) {
+  const { playTrack, currentTrack } = usePlayer();
+  const picks = sections.find((section) => section.key === "picks")?.items ?? [];
+  const picksQueue: ArtistPageItem[] = picks.map(item => item);
+
+  return (
+    <div className="mt-8 space-y-8 sm:mt-10 sm:space-y-10">
+      {sections.map((section, index) => {
+        const headingId = `artist-page-${section.key}`;
+        const canUp = index > 0;
+        const canDown = index < sections.length - 1;
+        return (
+          <section key={section.key} aria-labelledby={headingId}>
+            <div className="mb-3 flex min-h-11 items-center justify-between gap-2">
+              <h2
+                id={headingId}
+                className="min-w-0 truncate font-display text-[18px] font-semibold tracking-tight text-white sm:text-xl"
+              >
+                {section.title}
+              </h2>
+              <div className="flex shrink-0 items-center gap-1">
+                <span className="font-mono text-[11px] text-neutral-500">{section.items.length}</span>
+                {reorderMode && (
+                  <div className="ml-1 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onMove(section.key, -1)}
+                      disabled={!canUp}
+                      aria-label={`Move ${section.title} up`}
+                      className="grid h-11 w-11 place-items-center rounded-full border border-white/10 bg-neutral-900 text-neutral-300 disabled:opacity-30"
+                    >
+                      <ChevronUp className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onMove(section.key, 1)}
+                      disabled={!canDown}
+                      aria-label={`Move ${section.title} down`}
+                      className="grid h-11 w-11 place-items-center rounded-full border border-white/10 bg-neutral-900 text-neutral-300 disabled:opacity-30"
+                    >
+                      <ChevronDown className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div
+              data-edge-free
+              className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-2 scrollbar-hide sm:mx-0 sm:gap-4 sm:px-0"
+              style={{ scrollbarWidth: "none" }}
+            >
+              {section.items.map((item) => (
+                <ItemCard
+                  key={item.id}
+                  item={item}
+                  onPlay={() => {
+                    if (item.type !== "song") return;
+                    const track = songToTrack(item);
+                    const queue = picksQueue.length > 0 ? picksQueue : [track];
+                    playTrack(track as Track, queue as Track[]);
+                  }}
+                  isCurrent={Boolean(currentTrack && item.type === "song" && item.youtubeId === currentTrack.youtubeId)}
+                  section={section.key}
+                  picksQueue={picksQueue}
+                  playTrack={playTrack}
+                />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+
+      <p className="sr-only">{displayName}</p>
+    </div>
+  );
+}

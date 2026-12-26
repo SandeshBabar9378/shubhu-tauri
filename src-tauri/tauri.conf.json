@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.shubhu.music",
   "build": {
-    "frontendDist": "https://s-rust-rho.vercel.app/"
+    "beforeBuildCommand": "node ../scripts/build-offline.mjs",
+    "frontendDist": "out"
   },
   "app": {
     "windows": [

@@ -1,0 +1,119 @@
+/* ------------------------------------------------------------------ */
+/* Phone playlist / collection page — same look as "Top songs".        */
+/* Base styles live in MobileArtistView.css (shubhu-map-* classes).    */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 639.98px) {
+  .shubhu-mpl-root {
+    /* Cover-derived colour wash from the top of the hero to the last row. */
+    background: linear-gradient(
+      180deg,
+      var(--map-bg-top) 0px,
+      var(--map-bg) 430px,
+      var(--map-bg-deep) 100%
+    );
+  }
+
+  .shubhu-mpl-root .shubhu-map-state {
+    background: transparent;
+  }
+
+  .shubhu-mpl-hero {
+    min-height: 420px;
+    background: var(--map-bg-top);
+  }
+
+  .shubhu-mpl-hero-artless {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: calc(env(safe-area-inset-top, 0px) + 78px);
+    background: linear-gradient(160deg, var(--map-bg-top) 0%, var(--map-bg) 58%, var(--map-bg-deep) 100%);
+  }
+
+  .shubhu-mpl-hero-glyph {
+    display: block;
+    width: 168px;
+    height: 168px;
+    color: #fff;
+    opacity: 0.26;
+  }
+
+  .shubhu-mpl-hero-glyph svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    stroke-width: 1.4;
+  }
+
+  .shubhu-mpl-hero .shubhu-map-ts-hero-shade {
+    background: linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.34) 0%,
+      rgba(0, 0, 0, 0.04) 30%,
+      rgba(0, 0, 0, 0.38) 62%,
+      var(--map-bg) 100%
+    );
+  }
+
+  .shubhu-mpl-root .shubhu-map-ts-body {
+    background: transparent;
+  }
+
+  .shubhu-mpl-title {
+    display: -webkit-box;
+    max-width: 100%;
+    margin: 0 auto;
+    overflow: hidden;
+    font-size: clamp(28px, 8.6vw, 38px);
+    line-height: 1.08;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .shubhu-mpl-author {
+    max-width: 100%;
+    margin: 8px auto 0;
+    overflow: hidden;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 20px;
+    color: rgba(255, 255, 255, 0.82);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-mpl-author + .shubhu-map-ts-actions {
+    margin-top: 16px;
+  }
+
+  .shubhu-mpl-notice {
+    margin: 10px 0 0;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    color: var(--map-accent);
+    text-align: center;
+  }
+
+  .shubhu-mpl-empty {
+    padding: 32px 12px;
+    text-align: center;
+  }
+
+  .shubhu-mpl-empty-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.86);
+  }
+
+  .shubhu-mpl-empty-sub {
+    margin: 6px 0 0;
+    font-size: 13px;
+    line-height: 19px;
+    color: rgba(255, 255, 255, 0.55);
+  }
+}

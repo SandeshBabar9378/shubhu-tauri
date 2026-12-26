@@ -1,0 +1,504 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   Apple Music style album / playlist page — phone only, opt-in via the saved
+   Home layout = "apple". Every selector is namespaced `.shubhu-acp`, so the
+   desktop pages and the non-apple phone layout are untouched.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.shubhu-acp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: #ffffff;
+  background:
+    radial-gradient(
+      118% 42% at 50% 0%,
+      rgba(255, 255, 255, 0.2) 0%,
+      rgba(255, 255, 255, 0.05) 46%,
+      transparent 76%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, rgb(var(--acp-tint, 82, 132, 96)) 90%, #ffffff) 0%,
+      rgb(var(--acp-tint, 82, 132, 96)) 30%,
+      color-mix(in srgb, rgb(var(--acp-tint, 82, 132, 96)) 72%, #101f16) 100%
+    );
+}
+
+/* ── Top bar: back circle · centred title · + / ⋯ capsule ─────────────────── */
+.shubhu-acp-top {
+  position: relative;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 8px;
+}
+
+.shubhu-acp-circle {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+
+.shubhu-acp-circle:active {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.shubhu-acp-circle svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.2;
+}
+
+.shubhu-acp-topTitle {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #ffffff;
+}
+
+.shubhu-acp-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 42px;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.shubhu-acp-action {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+
+.shubhu-acp-action:active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.shubhu-acp-action svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 2.1;
+}
+
+/* Saved state: a mint check inside the capsule instead of a rotated +. */
+.shubhu-acp-actionOn {
+  color: #a7f3c9;
+}
+
+.shubhu-acp-actionOn svg {
+  stroke-width: 2.6;
+}
+
+.shubhu-acp-actionDivider {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* ── Scroll area ──────────────────────────────────────────────────────────── */
+.shubhu-acp-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Clears the app's mini player + bottom tab bar, which float over the page. */
+  padding: 4px 0 calc(208px + env(safe-area-inset-bottom, 0px));
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    #000 18px,
+    #000 calc(100% - 26px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    #000 18px,
+    #000 calc(100% - 26px),
+    transparent 100%
+  );
+}
+
+/* ── Hero: artwork, title, artist, metadata ───────────────────────────────── */
+.shubhu-acp-art {
+  width: min(66vw, 282px);
+  margin: 16px auto 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.34);
+}
+
+.shubhu-acp-art img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.shubhu-acp-title {
+  margin: 18px 22px 0;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  text-align: center;
+  color: #ffffff;
+}
+
+.shubhu-acp-author {
+  margin: 4px 22px 0;
+  font-size: 14px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.shubhu-acp-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 7px 22px 0;
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+/* ── Controls: big play, shuffle, download at the right ───────────────────── */
+.shubhu-acp-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 22px 0;
+}
+
+.shubhu-acp-play {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #17251b;
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+
+.shubhu-acp-play:active {
+  transform: scale(0.94);
+}
+
+.shubhu-acp-play:disabled {
+  opacity: 0.5;
+}
+
+.shubhu-acp-play svg {
+  width: 26px;
+  height: 26px;
+  margin-left: 3px;
+  fill: currentColor;
+}
+
+.shubhu-acp-secondary {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 150ms ease, transform 140ms ease;
+}
+
+.shubhu-acp-secondary:active {
+  background: rgba(255, 255, 255, 0.26);
+  transform: scale(0.94);
+}
+
+.shubhu-acp-secondary:disabled {
+  opacity: 0.4;
+}
+
+.shubhu-acp-secondary svg {
+  width: 21px;
+  height: 21px;
+}
+
+.shubhu-acp-download {
+  margin-left: auto;
+}
+
+.shubhu-acp-notice {
+  margin: 12px 24px 0;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+/* ── Track list: number · title · ⋯ ───────────────────────────────────────── */
+.shubhu-acp-list {
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shubhu-acp-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 12px 0 18px;
+}
+
+.shubhu-acp-row + .shubhu-acp-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 58px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.shubhu-acp-rowMain {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shubhu-acp-num {
+  width: 26px;
+  flex-shrink: 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.shubhu-acp-rowTitle {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.shubhu-acp-rowMainCurrent .shubhu-acp-rowTitle {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.shubhu-acp-rowMainCurrent .shubhu-acp-num {
+  color: #ffffff;
+}
+
+.shubhu-acp-rowMore {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.68);
+  cursor: pointer;
+}
+
+.shubhu-acp-rowMore:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.shubhu-acp-rowMore svg {
+  width: 18px;
+  height: 18px;
+}
+
+.shubhu-acp-empty {
+  margin: 40px 24px;
+  font-size: 14px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* ── Closing credits ──────────────────────────────────────────────────────── */
+.shubhu-acp-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 26px 26px 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.shubhu-acp-footer p {
+  margin: 0;
+}
+
+/* ── Header menu (Play / Play Next / Suggest Less) ────────────────────────── */
+.shubhu-acp-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  border: 0;
+  background: transparent;
+}
+
+.shubhu-acp-menu {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 60px);
+  right: 14px;
+  z-index: 21;
+  width: min(244px, 63vw);
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 18px;
+  background: rgba(31, 44, 34, 0.94);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
+  animation: shubhuAcpMenuIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top right;
+}
+
+.shubhu-acp-menu button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: #ffffff;
+  font: inherit;
+  font-size: 15.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Hairline separators, inset past the icon (reference menu). */
+.shubhu-acp-menu button + button::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 8px;
+  left: 45px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.shubhu-acp-menu button:active {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.shubhu-acp-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.shubhu-acp-menu svg {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+@keyframes shubhuAcpMenuIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.shubhu-acp-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  transform: translateX(-50%);
+  max-width: 86vw;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(20, 28, 22, 0.88);
+  color: #ffffff;
+  font-size: 12.5px;
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  animation: shubhuAcpToastIn 180ms ease both;
+}
+
+@keyframes shubhuAcpToastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-acp-menu,
+  .shubhu-acp-toast {
+    animation: none;
+  }
+}

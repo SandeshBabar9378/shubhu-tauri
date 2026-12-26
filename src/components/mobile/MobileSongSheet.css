@@ -1,0 +1,206 @@
+/* Phone-only song long-press menu: one large square cover above the sheet,
+   contiguous option rows below (no blank gaps). */
+
+@media (max-width: 639px) {
+  .shubhu-song-press {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .shubhu-song-sheet-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    overflow: hidden;
+  }
+
+  .shubhu-song-sheet-scrim {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: rgba(0, 0, 0, 0.62);
+    cursor: default;
+    animation: shubhu-song-sheet-fade 180ms ease both;
+  }
+
+  .shubhu-song-sheet-wrap {
+    position: absolute;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: min(276px, calc(100vw - 80px));
+    animation: shubhu-song-sheet-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .shubhu-song-sheet-wrap.is-up {
+    flex-direction: column-reverse;
+  }
+
+  .shubhu-song-sheet-wrap.is-up .shubhu-song-sheet-thumb {
+    margin-top: 10px;
+    margin-bottom: 0;
+  }
+
+  .shubhu-song-sheet-thumb {
+    position: relative;
+    flex: 0 0 auto;
+    width: 112px;
+    height: 112px;
+    margin-bottom: 10px;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #1c1c1e;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    animation: shubhu-song-sheet-pop 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .shubhu-song-sheet-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .shubhu-song-sheet-shade {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.18) 46%, rgba(0, 0, 0, 0) 70%);
+  }
+
+  .shubhu-song-sheet-title {
+    position: absolute;
+    right: 7px;
+    bottom: 7px;
+    left: 7px;
+    display: -webkit-box;
+    overflow: hidden;
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.2;
+    text-align: center;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .shubhu-song-sheet-panel {
+    flex: 0 1 auto;
+    width: 100%;
+    min-height: 0;
+    padding: 5px 0 7px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 22px;
+    background: #1b1b1d;
+    color: #fff;
+    font-family: var(--font-sans);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  }
+
+  .shubhu-song-sheet-panel::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shubhu-song-sheet-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 50px;
+    padding: 0 18px;
+    border: 0;
+    background: transparent;
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .shubhu-song-sheet-row:active {
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .shubhu-song-sheet-row span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-song-sheet-row svg {
+    flex: 0 0 auto;
+    width: 19px;
+    height: 19px;
+    color: rgba(255, 255, 255, 0.82);
+    stroke-width: 1.8;
+  }
+
+  .shubhu-song-sheet-row svg.is-liked {
+    color: var(--theme-accent, #ff4d6d);
+  }
+
+  .shubhu-song-sheet-divider {
+    height: 1px;
+    margin: 3px 18px;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  @keyframes shubhu-song-sheet-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes shubhu-song-sheet-pop {
+    from {
+      transform: scale(0.94);
+      opacity: 0;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+
+  @media (max-height: 700px) {
+    .shubhu-song-sheet-thumb {
+      width: 96px;
+      height: 96px;
+      margin-bottom: 8px;
+    }
+
+    .shubhu-song-sheet-panel {
+      padding: 4px 0 5px;
+    }
+
+    .shubhu-song-sheet-row {
+      min-height: 44px;
+    }
+
+    .shubhu-song-sheet-wrap.is-up .shubhu-song-sheet-thumb {
+      margin-top: 8px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .shubhu-song-sheet-scrim,
+    .shubhu-song-sheet-thumb,
+    .shubhu-song-sheet-wrap {
+      animation: none;
+    }
+  }
+}

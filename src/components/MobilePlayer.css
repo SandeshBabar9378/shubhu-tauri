@@ -1,0 +1,3854 @@
+/* Mobile-only full-screen player. Everything here is scoped via CSS Modules —
+   no global selectors, so desktop/laptop styling is untouched.
+   Recompile marker: mobile-player-v2 */
+
+.shubhu-mp-root {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  color: var(--color-white);
+  background: var(--background);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+  will-change: transform;
+}
+
+/* Drag-to-minimize: no transition while the finger drives the sheet, then a
+   spring-like ease for both the snap-back and the minimize animation. */
+.shubhu-mp-rootDragging {
+  transition: none !important;
+}
+
+.shubhu-mp-rootSnapping {
+  transition:
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 340ms ease !important;
+}
+
+/* Player view itself is a drag surface for minimize; sliders and artwork
+   handle their own gestures (see MobilePlayer.tsx). */
+.shubhu-mp-playerView,
+.shubhu-mp-applePlayerView {
+  touch-action: none;
+}
+
+/* ── Artwork-driven background ───────────────────────────────────────────── */
+.shubhu-mp-background {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.shubhu-mp-bgLayer {
+  position: absolute;
+  inset: -14%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(58px) saturate(1.4);
+  transform: scale(1.06);
+  will-change: opacity, transform;
+}
+
+.shubhu-mp-bgLayerIn {
+  animation: mobileBgIn 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.shubhu-mp-bgLayerOut {
+  animation: mobileBgOut 700ms ease-out both;
+}
+
+.shubhu-mp-bgGlow,
+.shubhu-mp-bgVeil,
+.shubhu-mp-bgLavender {
+  position: absolute;
+  inset: 0;
+}
+
+.shubhu-mp-bgLavender {
+  background:
+    radial-gradient(ellipse 80% 50% at 18% 8%, rgba(var(--theme-glow-rgb), 0.22) 0%, transparent 68%),
+    radial-gradient(ellipse 70% 45% at 88% 78%, rgba(var(--theme-secondary-rgb), 0.2) 0%, transparent 70%),
+    linear-gradient(180deg, rgba(var(--theme-accent-rgb), 0.06) 0%, transparent 40%);
+}
+
+/* ── Layout shell ────────────────────────────────────────────────────────── */
+.shubhu-mp-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.shubhu-mp-topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: 58px;
+  padding: 0 18px;
+}
+
+/* Main-player header doubles as the drag handle. The pill at the top centre is
+   the visual affordance; touch-action keeps the browser from scrolling while
+   the finger pulls the sheet down. */
+.shubhu-mp-topBarDraggable {
+  position: relative;
+  touch-action: none;
+  cursor: grab;
+}
+
+.shubhu-mp-topBarDraggable:active {
+  cursor: grabbing;
+}
+
+.shubhu-mp-topBarDraggable::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(var(--mp-ink-rgb), 0.28);
+  transform: translateX(-50%);
+  transition: background 180ms ease, width 180ms ease;
+}
+
+.shubhu-mp-topBarDraggable:hover::before {
+  width: 50px;
+  background: rgba(var(--mp-ink-rgb), 0.5);
+}
+
+/* Shared header drag surface for Queue and Lyrics/Transcript. The whole
+   horizontal header participates; no extra handle is added to the UI. */
+.shubhu-mp-headerDraggable {
+  position: relative;
+  touch-action: none;
+  cursor: grab;
+}
+
+.shubhu-mp-headerDraggable:active {
+  cursor: grabbing;
+}
+
+.shubhu-mp-iconButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(var(--mp-ink-rgb), 0.07);
+  color: rgba(var(--mp-ink-rgb), 0.85);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.shubhu-mp-iconButton:hover {
+  background: rgba(var(--mp-ink-rgb), 0.14);
+  color: rgb(var(--mp-ink-rgb));
+}
+
+.shubhu-mp-headerTitle {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(var(--mp-ink-rgb), 0.6);
+}
+
+/* ── Lyrics header (compact + expanded) ──────────────────────────────────── */
+.shubhu-mp-lyricsHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 4px 16px 2px;
+}
+
+.shubhu-mp-lyricsDragArea {
+  flex: 1;
+  min-width: 0;
+  touch-action: pan-y;
+  cursor: grab;
+}
+
+.shubhu-mp-lyricsDragArea:active {
+  cursor: grabbing;
+}
+
+.shubhu-mp-lyricsHandle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 18px;
+  padding: 6px 0 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.shubhu-mp-lyricsHandle span {
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(var(--mp-ink-rgb), 0.34);
+  transition: background 200ms ease, width 200ms ease;
+}
+
+.shubhu-mp-lyricsHandle:hover span {
+  background: rgba(var(--mp-ink-rgb), 0.55);
+  width: 52px;
+}
+
+.shubhu-mp-lyricsTrackRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.shubhu-mp-lyricsTrackRow img {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.14);
+  object-fit: cover;
+  background: rgba(var(--mp-ink-rgb), 0.08);
+}
+
+.shubhu-mp-lyricsTrackMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+
+.shubhu-mp-lyricsTrackMeta strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: rgb(var(--mp-ink-rgb));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-lyricsTrackMeta small {
+  font-size: 11.5px;
+  color: rgba(var(--mp-ink-rgb), 0.52);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-transcriptPill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 4px 9px;
+  flex-shrink: 0;
+  border: 1px solid rgba(var(--theme-accent-rgb), 0.26);
+  border-radius: 999px;
+  background: rgba(var(--theme-accent-rgb), 0.12);
+  color: var(--mp-accent-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.shubhu-mp-transcriptPill svg {
+  width: 13px;
+  height: 13px;
+}
+
+.shubhu-mp-lyricsMenuButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  margin-top: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(var(--mp-ink-rgb), 0.07);
+  color: rgba(var(--mp-ink-rgb), 0.85);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.shubhu-mp-lyricsMenuButton:hover {
+  background: rgba(var(--mp-ink-rgb), 0.14);
+  color: rgb(var(--mp-ink-rgb));
+}
+
+.shubhu-mp-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* ── Player view ─────────────────────────────────────────────────────────── */
+.shubhu-mp-playerView {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* Distribute the free space evenly (including the top and bottom edges) so
+     the title → seekbar → controls gaps stay cohesive on tall phones instead
+     of all extra height collecting under the song info. */
+  justify-content: space-evenly;
+  width: 100%;
+  height: 100%;
+  padding: clamp(16px, 2.6dvh, 32px) 20px clamp(14px, 2.2dvh, 26px);
+  gap: clamp(6px, 1.4dvh, 16px);
+}
+
+.shubhu-mp-artworkStage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  flex-shrink: 1;
+  touch-action: none;
+}
+
+.shubhu-mp-artworkFrame {
+  position: relative;
+  width: min(78vw, 40dvh, 320px);
+  aspect-ratio: 1 / 1;
+  flex-shrink: 1;
+}
+
+.shubhu-mp-currentArt,
+.shubhu-mp-neighbourArt {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 24px;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.14);
+  background: var(--mp-surface);
+  box-shadow: 0 22px 60px rgba(var(--mp-shadow-rgb), 0.55), 0 0 40px rgba(var(--theme-glow-rgb), 0.16);
+}
+
+.shubhu-mp-currentArt {
+  will-change: transform;
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-mp-dragging {
+  transition: none;
+}
+
+.shubhu-mp-currentArt img,
+.shubhu-mp-neighbourArt img,
+.shubhu-mp-sheetSong img,
+.shubhu-mp-playlistThumb img,
+.shubhu-mp-queueItem img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+}
+
+.shubhu-mp-neighbourArt {
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+  will-change: opacity, transform;
+}
+
+/* Visible glass like button on the artwork: a clear circular plate that reads
+   over both dark and bright covers, with a filled state that stays obvious. */
+.shubhu-mp-likeFab {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  border-radius: 50%;
+  background: rgba(10, 10, 14, 0.42);
+  color: #ffffff;
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.shubhu-mp-likeFab:hover {
+  transform: scale(1.08);
+  background: rgba(10, 10, 14, 0.55);
+}
+
+.shubhu-mp-likeFab:active {
+  transform: scale(0.94);
+}
+
+.shubhu-mp-likeFabActive {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: #ffffff;
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.35),
+    0 0 0 3px rgba(var(--mp-like-rgb), 0.24);
+}
+
+.shubhu-mp-likeFab .shubhu-mp-heart {
+  width: 23px;
+  height: 23px;
+  color: #ffffff;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.45));
+}
+
+.shubhu-mp-likeFab .shubhu-mp-heartFilled {
+  width: 23px;
+  height: 23px;
+  color: rgb(var(--mp-like-rgb));
+  fill: rgb(var(--mp-like-rgb));
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.22));
+}
+
+.shubhu-mp-songInfo {
+  width: 100%;
+  max-width: 340px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+/* The equal-width spacer keeps the title optically centred while the download
+   button sits in the same row on its right. */
+.shubhu-mp-songTitleRow {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  column-gap: 2px;
+}
+
+.shubhu-mp-songTitleSpacer {
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+}
+
+.shubhu-mp-downloadButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(var(--mp-ink-rgb), 0.07);
+  color: rgb(var(--mp-ink-rgb));
+  cursor: pointer;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.shubhu-mp-downloadButton:hover {
+  background: rgba(var(--mp-ink-rgb), 0.14);
+}
+
+.shubhu-mp-downloadButton:active {
+  transform: scale(0.94);
+}
+
+.shubhu-mp-downloadButton:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.shubhu-mp-downloadButton:disabled:active {
+  transform: none;
+}
+
+.shubhu-mp-downloadButton[data-state="done"] {
+  color: var(--mp-positive);
+}
+
+.shubhu-mp-downloadButton[data-state="failed"] {
+  color: rgb(var(--mp-negative-rgb));
+}
+
+.shubhu-mp-downloadIcon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  animation: shubhuMpDownloadIconIn 160ms ease-out both;
+}
+
+.shubhu-mp-downloadIcon svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.2;
+}
+
+.shubhu-mp-downloadRing {
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.shubhu-mp-downloadRingTrack {
+  stroke: rgba(var(--mp-ink-rgb), 0.2);
+}
+
+.shubhu-mp-downloadRingValue {
+  /* Geometry only: dashoffset is never transitioned or animated. */
+  stroke: currentColor;
+}
+
+.shubhu-mp-songTitle {
+  margin: 0;
+  font-size: clamp(21px, 5.6vw, 27px);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: rgb(var(--mp-ink-rgb));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 2px 20px rgba(var(--mp-shadow-rgb), 0.4);
+}
+
+.shubhu-mp-songArtist {
+  margin: 5px 0 0;
+  font-size: 13.5px;
+  color: rgba(var(--mp-ink-rgb), 0.58);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-progressRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-timeLabel {
+  width: 38px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(var(--mp-ink-rgb), 0.6);
+  text-align: center;
+}
+
+.shubhu-mp-range {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  border-radius: 999px;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+
+.shubhu-mp-range::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: rgb(var(--mp-ink-rgb));
+  box-shadow: 0 0 12px rgba(var(--theme-accent-rgb), 0.7);
+  cursor: pointer;
+}
+
+.shubhu-mp-range::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(var(--mp-ink-rgb));
+  box-shadow: 0 0 12px rgba(var(--theme-accent-rgb), 0.7);
+  cursor: pointer;
+}
+
+.shubhu-mp-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 340px;
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-controlSmall {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(var(--mp-ink-rgb), 0.65);
+  cursor: pointer;
+  transition: color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.shubhu-mp-controlSmall svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* ON state is colour + glow only. The old circular plate (background + ring
+   shadow on a 50%-radius button) read as a stray circle popping in behind the
+   icon, so the icon now carries the state on its own — same as desktop. */
+.shubhu-mp-controlActive {
+  color: var(--mp-accent-soft);
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Apple-Music-style active dot under Shuffle and Repeat. */
+.shubhu-mp-controlActive::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateX(-50%);
+  box-shadow: 0 0 8px currentColor;
+}
+
+.shubhu-mp-controlSkip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--mp-accent-pale);
+  cursor: pointer;
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.shubhu-mp-controlSkip:hover {
+  color: rgb(var(--mp-ink-rgb));
+}
+
+.shubhu-mp-controlSkip:active {
+  transform: scale(0.88);
+}
+
+.shubhu-mp-skipIcon {
+  width: 29px;
+  height: 29px;
+  fill: currentColor;
+}
+
+/* Podcast ±10s skip: a circular arrow with the number inside. */
+.shubhu-mp-skipTen {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shubhu-mp-skipTen svg {
+  width: 29px;
+  height: 29px;
+}
+
+.shubhu-mp-skipTen span {
+  position: absolute;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.shubhu-mp-appleSkip .shubhu-mp-skipTen svg {
+  width: 30px;
+  height: 30px;
+}
+
+.shubhu-mp-playButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(145deg, rgb(var(--mp-ink-rgb)), var(--mp-accent-soft));
+  color: var(--theme-accent-contrast);
+  box-shadow: 0 10px 30px rgba(var(--theme-accent-rgb), 0.38), 0 2px 8px rgba(var(--mp-shadow-rgb), 0.3);
+  cursor: pointer;
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+
+.shubhu-mp-playButton:hover {
+  transform: scale(1.06);
+}
+
+.shubhu-mp-playButton:active {
+  transform: scale(0.95);
+}
+
+.shubhu-mp-playButton:disabled {
+  opacity: 0.6;
+}
+
+.shubhu-mp-playIcon,
+.shubhu-mp-playIconFilled {
+  width: 27px;
+  height: 27px;
+  fill: currentColor;
+}
+
+.shubhu-mp-playIcon {
+  margin-left: 3px;
+}
+
+/* ── Lyrics view ─────────────────────────────────────────────────────────── */
+.shubhu-mp-lyricsView,
+.shubhu-mp-queueView {
+  width: 100%;
+  height: 100%;
+}
+
+.shubhu-mp-lyricsView {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.shubhu-mp-lyricsScroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 9dvh 22px 32dvh;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-mp-lyricsViewExpanded .shubhu-mp-lyricsScroll {
+  padding-top: 16dvh;
+  padding-bottom: 44dvh;
+}
+
+.shubhu-mp-lyricsDragging {
+  transition: none;
+}
+
+.shubhu-mp-lyricsInner {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  max-width: 620px;
+  margin: 0 auto;
+  gap: clamp(14px, 2.2dvh, 20px);
+}
+
+.shubhu-mp-lyricLine {
+  display: block;
+  width: 100%;
+  padding: 6px 6px 6px 14px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.42;
+  text-align: left;
+  color: rgba(var(--mp-ink-rgb), 0.34);
+  cursor: pointer;
+  transform-origin: left center;
+  transition:
+    color 420ms ease,
+    opacity 420ms ease,
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms ease,
+    background 320ms ease,
+    text-shadow 420ms ease;
+}
+
+.shubhu-mp-lyricUpcoming {
+  color: rgba(var(--mp-ink-rgb), 0.46);
+}
+
+.shubhu-mp-lyricPast {
+  color: rgba(var(--mp-ink-rgb), 0.24);
+}
+
+.shubhu-mp-lyricActive {
+  color: rgb(var(--mp-ink-rgb));
+  font-weight: 800;
+  transform: scale(1.055);
+  border-left-color: rgba(var(--theme-accent-rgb), 0.85);
+  background: linear-gradient(90deg, rgba(var(--theme-accent-rgb), 0.1), rgba(var(--theme-accent-rgb), 0) 72%);
+  text-shadow: 0 0 28px rgba(var(--theme-accent-rgb), 0.35), 0 2px 12px rgba(var(--mp-shadow-rgb), 0.35);
+}
+
+.shubhu-mp-lyricMain {
+  display: block;
+}
+
+.shubhu-mp-lyricRegional {
+  display: block;
+  margin-top: 4px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(var(--mp-ink-rgb), 0.46);
+}
+
+.shubhu-mp-lyricActive .shubhu-mp-lyricRegional {
+  color: rgba(var(--mp-ink-rgb), 0.62);
+}
+
+.shubhu-mp-lyricWordSung,
+.shubhu-mp-lyricWordCurrent,
+.shubhu-mp-lyricWordUpcoming {
+  transition: color 260ms ease, opacity 260ms ease, text-shadow 260ms ease;
+}
+
+.shubhu-mp-lyricWordSung {
+  color: rgb(var(--mp-ink-rgb));
+}
+
+.shubhu-mp-lyricWordCurrent {
+  color: var(--mp-accent-text);
+  text-shadow: 0 0 22px rgba(var(--theme-accent-rgb), 0.55);
+}
+
+.shubhu-mp-lyricWordUpcoming {
+  color: rgba(var(--mp-ink-rgb), 0.78);
+}
+
+.shubhu-mp-transcriptStatus {
+  margin: 0 0 2px;
+  padding-left: 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgba(var(--theme-accent-rgb), 0.7);
+  text-align: left;
+}
+
+/* Compact lyrics keep the standard progress row and transport visible. The
+   footer collapses its real height so the lyrics can grow smoothly. */
+.shubhu-mp-lyricsFooter {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.8dvh, 16px);
+  flex-shrink: 0;
+  max-height: 260px;
+  padding: 8px 20px clamp(10px, 2.2dvh, 22px);
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    max-height 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms ease;
+}
+
+.shubhu-mp-rootExpanded .shubhu-mp-lyricsFooter {
+  max-height: 0;
+  padding-top: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shubhu-mp-lyricsFooter .shubhu-mp-controls {
+  margin: 0 auto;
+}
+
+/* Circulation transcription toggle above the lyrics progress bar. Default off. */
+.shubhu-mp-lyricsToolsRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-bottom: -4px;
+}
+
+.shubhu-mp-transcriptButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.14);
+  border-radius: 50%;
+  background: rgba(var(--mp-ink-rgb), 0.08);
+  color: rgba(var(--mp-ink-rgb), 0.72);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.shubhu-mp-transcriptButton svg {
+  width: 17px;
+  height: 17px;
+}
+
+.shubhu-mp-transcriptButton.is-active {
+  border-color: rgba(var(--theme-accent-rgb), 0.55);
+  background: rgba(var(--theme-accent-rgb), 0.18);
+  color: var(--mp-accent-soft);
+  box-shadow: 0 0 12px rgba(var(--theme-accent-rgb), 0.25);
+}
+
+.shubhu-mp-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  color: rgba(var(--mp-ink-rgb), 0.55);
+  font-size: 13px;
+  text-align: center;
+}
+
+.shubhu-mp-placeholder strong {
+  color: rgba(var(--mp-ink-rgb), 0.8);
+  font-size: 14px;
+}
+
+.shubhu-mp-placeholderIcon {
+  width: 38px;
+  height: 38px;
+  color: rgba(var(--mp-ink-rgb), 0.24);
+}
+
+/* ── Queue view ──────────────────────────────────────────────────────────── */
+.shubhu-mp-queueScroll {
+  height: 100%;
+  overflow-y: auto;
+  padding: 2px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.shubhu-mp-queueHeading {
+  margin: 8px 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(var(--mp-ink-rgb), 0.5);
+}
+
+.shubhu-mp-queueHeadingNext {
+  margin-top: 20px;
+}
+
+.shubhu-mp-queueNowPlaying {
+  margin: 0 -4px;
+}
+
+.shubhu-mp-queueList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shubhu-mp-queueItem {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  min-height: 62px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease;
+}
+
+.shubhu-mp-queueItem:hover {
+  background: rgba(var(--mp-ink-rgb), 0.06);
+}
+
+.shubhu-mp-queueItemActive {
+  background: linear-gradient(90deg, rgba(var(--theme-accent-rgb), 0.24), rgba(var(--theme-accent-rgb), 0.07));
+  border-color: rgba(var(--theme-accent-rgb), 0.3);
+  box-shadow: inset 0 1px 0 rgba(var(--mp-ink-rgb), 0.06);
+}
+
+.shubhu-mp-queueItemActive:hover {
+  background: linear-gradient(90deg, rgba(var(--theme-accent-rgb), 0.28), rgba(var(--theme-accent-rgb), 0.09));
+}
+
+.shubhu-mp-queueItem img {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  object-fit: cover;
+  background: rgba(var(--mp-ink-rgb), 0.08);
+  box-shadow: 0 4px 14px rgba(var(--mp-shadow-rgb), 0.28);
+}
+
+.shubhu-mp-queueMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.shubhu-mp-queueTitle,
+.shubhu-mp-queueArtist {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+
+.shubhu-mp-queueTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgb(var(--mp-ink-rgb));
+}
+
+.shubhu-mp-queueItemActive .shubhu-mp-queueTitle {
+  color: var(--mp-accent-pale);
+}
+
+.shubhu-mp-queueArtist {
+  font-size: 11.5px;
+  color: rgba(var(--mp-ink-rgb), 0.52);
+}
+
+.shubhu-mp-queueItemActive .shubhu-mp-queueArtist {
+  color: rgba(var(--theme-accent-rgb), 0.65);
+}
+
+.shubhu-mp-queueDuration {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(var(--mp-ink-rgb), 0.4);
+}
+
+.shubhu-mp-queueGripIcon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: rgba(var(--mp-ink-rgb), 0.32);
+}
+
+.shubhu-mp-equalizer {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-equalizer i {
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--mp-accent-text);
+  animation: eq 900ms ease-in-out infinite alternate;
+}
+
+.shubhu-mp-equalizer i:nth-child(2) {
+  animation-delay: 250ms;
+  height: 60%;
+}
+
+.shubhu-mp-equalizer i:nth-child(3) {
+  animation-delay: 500ms;
+  height: 80%;
+}
+
+/* ── Bottom controls (identical in all three views) ───────────────────────── */
+/* Slim floating glass dock: compact padding, equal columns and a tight,
+   balanced gap above the playback controls. Safe-area spacing is preserved. */
+.shubhu-mp-bottomBar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  flex-shrink: 0;
+  max-height: 120px;
+  overflow: hidden;
+  margin: 6px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+  padding: 5px;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.12);
+  border-radius: 18px;
+  background: rgba(var(--mp-ink-rgb), 0.07);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 10px 28px rgba(var(--mp-shadow-rgb), 0.28), inset 0 1px 0 rgba(var(--mp-ink-rgb), 0.06);
+  transition:
+    max-height 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-width 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms ease,
+    transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-mp-bottomBarHidden {
+  max-height: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-width: 0;
+  opacity: 0;
+  transform: translateY(18px);
+  pointer-events: none;
+}
+
+.shubhu-mp-bottomButton {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 5px 4px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: rgba(var(--mp-ink-rgb), 0.62);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.shubhu-mp-bottomButton + .shubhu-mp-bottomButton::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: -3px;
+  width: 1px;
+  background: rgba(var(--mp-ink-rgb), 0.1);
+}
+
+.shubhu-mp-bottomButton:hover {
+  color: rgb(var(--mp-ink-rgb));
+}
+
+.shubhu-mp-bottomButtonActive {
+  color: var(--mp-accent-pale);
+  border-color: rgba(var(--theme-accent-rgb), 0.3);
+  background: rgba(var(--theme-accent-rgb), 0.18);
+  box-shadow: 0 0 20px rgba(var(--theme-accent-rgb), 0.14), inset 0 1px 0 rgba(var(--mp-ink-rgb), 0.08);
+}
+
+.shubhu-mp-bottomIcon {
+  width: 17px;
+  height: 17px;
+}
+
+/* ── Three-dot menu ──────────────────────────────────────────────────────── */
+.shubhu-mp-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  border: 0;
+  background: rgba(var(--mp-shadow-rgb), 0.34);
+  cursor: default;
+}
+
+.shubhu-mp-menu {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  right: 14px;
+  z-index: 20;
+  width: min(252px, calc(100vw - 28px));
+  padding: 8px;
+  border: 1px solid rgba(var(--theme-accent-rgb), 0.24);
+  border-radius: 20px;
+  background: var(--mp-surface-strong);
+  backdrop-filter: blur(26px);
+  box-shadow: 0 24px 60px rgba(var(--mp-shadow-rgb), 0.58), inset 0 1px 0 rgba(var(--mp-ink-rgb), 0.07);
+  transform-origin: top right;
+}
+
+.shubhu-mp-menuLyrics {
+  top: calc(env(safe-area-inset-top, 0px) + 72px);
+}
+
+.shubhu-mp-menuIn {
+  animation: menuIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.shubhu-mp-menuItem {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--mp-accent-pale);
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.shubhu-mp-menuItem:hover {
+  background: rgba(var(--mp-ink-rgb), 0.07);
+}
+
+.shubhu-mp-menuItem:active {
+  background: rgba(var(--theme-accent-rgb), 0.12);
+}
+
+.shubhu-mp-menuIcon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--mp-accent-muted);
+}
+
+.shubhu-mp-downloadMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 10px 48px;
+}
+
+.shubhu-mp-downloadTrack {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(var(--mp-ink-rgb), 0.14);
+}
+
+.shubhu-mp-downloadFill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--mp-positive);
+  transition: width 160ms linear;
+}
+
+.shubhu-mp-downloadAction {
+  border: 0;
+  background: transparent;
+  color: rgb(var(--mp-negative-rgb));
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.shubhu-mp-downloadError {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 10px 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(var(--mp-negative-rgb), 0.12);
+  color: rgb(var(--mp-negative-rgb));
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.shubhu-mp-downloadError span {
+  flex: 1;
+}
+
+.shubhu-mp-downloadError button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.shubhu-mp-menuToggleState {
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(var(--theme-accent-rgb), 0.72);
+}
+
+.shubhu-mp-menuTimerState {
+  color: var(--mp-accent-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.shubhu-mp-switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: rgba(var(--mp-ink-rgb), 0.2);
+  transition: background 200ms ease;
+}
+
+.shubhu-mp-switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgb(var(--mp-ink-rgb));
+  box-shadow: 0 1px 4px rgba(var(--mp-shadow-rgb), 0.35);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-mp-switchOn {
+  background: var(--mp-accent-deep);
+}
+
+.shubhu-mp-switchOn i {
+  transform: translateX(18px);
+}
+
+.shubhu-mp-menuIconActive {
+  color: rgb(var(--mp-like-rgb));
+}
+
+.shubhu-mp-timerPill {
+  margin-left: auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(var(--theme-accent-rgb), 0.18);
+  color: var(--mp-accent-pale);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shubhu-mp-placeholderTag {
+  margin-left: auto;
+  padding: 2px 5px;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.14);
+  border-radius: 6px;
+  color: rgba(var(--mp-ink-rgb), 0.36);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.shubhu-mp-menuDivider {
+  height: 1px;
+  margin: 5px 8px;
+  background: rgba(var(--mp-ink-rgb), 0.09);
+}
+
+/* ── Bottom sheets ───────────────────────────────────────────────────────── */
+.shubhu-mp-sheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  max-height: 80dvh;
+  padding: 8px 18px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid rgba(var(--theme-accent-rgb), 0.24);
+  border-radius: 26px 26px 0 0;
+  background: var(--mp-sheet-bg);
+  backdrop-filter: blur(28px);
+  box-shadow: 0 -20px 60px rgba(var(--mp-shadow-rgb), 0.55);
+}
+
+.shubhu-mp-sheetIn {
+  animation: sheetIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Drag-to-dismiss: finger-driven movement is instant, release uses a spring
+   ease for both dismissal and snap-back. */
+.shubhu-mp-sheetDragging {
+  transition: none !important;
+}
+
+.shubhu-mp-sheetSnapping {
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.shubhu-mp-sheetHandle,
+.shubhu-mp-sheetHeader {
+  touch-action: none;
+  cursor: grab;
+}
+
+.shubhu-mp-sheetHandle:active,
+.shubhu-mp-sheetHeader:active {
+  cursor: grabbing;
+}
+
+.shubhu-mp-sheetHandle {
+  width: 38px;
+  height: 4px;
+  margin: 4px auto 10px;
+  border-radius: 999px;
+  background: rgba(var(--mp-ink-rgb), 0.26);
+  flex-shrink: 0;
+}
+
+.shubhu-mp-sheetHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-sheetHeader h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: rgb(var(--mp-ink-rgb));
+}
+
+.shubhu-mp-sheetClose {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(var(--mp-ink-rgb), 0.08);
+  color: rgba(var(--mp-ink-rgb), 0.7);
+  cursor: pointer;
+}
+
+.shubhu-mp-sheetClose svg {
+  width: 17px;
+  height: 17px;
+}
+
+.shubhu-mp-sheetSong {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  margin-bottom: 12px;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.07);
+  border-radius: 14px;
+  background: rgba(var(--mp-ink-rgb), 0.06);
+  flex-shrink: 0;
+}
+
+.shubhu-mp-sheetSong img {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+
+.shubhu-mp-sheetSong span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.shubhu-mp-sheetSong strong {
+  font-size: 13.5px;
+  color: rgb(var(--mp-ink-rgb));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-sheetSong small {
+  font-size: 11.5px;
+  color: rgba(var(--mp-ink-rgb), 0.5);
+}
+
+.shubhu-mp-sheetList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.shubhu-mp-createRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px;
+  margin-bottom: 8px;
+  border: 1px solid rgba(var(--theme-accent-rgb), 0.16);
+  border-radius: 12px;
+  background: rgba(var(--mp-ink-rgb), 0.05);
+}
+
+.shubhu-mp-createIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(var(--theme-accent-rgb), 0.18);
+  color: var(--mp-accent-soft);
+  cursor: pointer;
+}
+
+.shubhu-mp-createIcon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.shubhu-mp-createRow input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: rgb(var(--mp-ink-rgb));
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.shubhu-mp-createRow input::placeholder {
+  color: rgba(var(--mp-ink-rgb), 0.45);
+}
+
+.shubhu-mp-emptyList {
+  padding: 18px 8px;
+  color: rgba(var(--mp-ink-rgb), 0.5);
+  font-size: 12px;
+  text-align: center;
+}
+
+.shubhu-mp-playlistRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.shubhu-mp-playlistRow:hover {
+  background: rgba(var(--mp-ink-rgb), 0.05);
+}
+
+.shubhu-mp-playlistRowSelected {
+  background: rgba(var(--theme-accent-rgb), 0.14);
+  border-color: rgba(var(--theme-accent-rgb), 0.24);
+}
+
+.shubhu-mp-playlistThumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 9px;
+  background: linear-gradient(145deg, rgba(var(--theme-accent-rgb), 0.3), rgba(var(--theme-secondary-rgb), 0.3));
+  color: rgba(var(--mp-ink-rgb), 0.75);
+}
+
+.shubhu-mp-playlistThumb svg {
+  width: 18px;
+  height: 18px;
+}
+
+.shubhu-mp-playlistInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.shubhu-mp-playlistInfo strong {
+  font-size: 13px;
+  color: rgb(var(--mp-ink-rgb));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-playlistInfo small {
+  font-size: 11px;
+  color: rgba(var(--mp-ink-rgb), 0.45);
+}
+
+.shubhu-mp-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+  border: 1.5px solid rgba(var(--mp-ink-rgb), 0.32);
+  border-radius: 50%;
+  color: var(--theme-accent-contrast);
+}
+
+.shubhu-mp-checkbox svg {
+  width: 13px;
+  height: 13px;
+}
+
+.shubhu-mp-checkboxOn {
+  border-color: var(--mp-accent-text);
+  background: var(--mp-accent-text);
+}
+
+.shubhu-mp-sheetFooter {
+  display: flex;
+  gap: 10px;
+  padding-top: 12px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-clearButton {
+  padding: 0 18px;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.18);
+  border-radius: 999px;
+  background: rgba(var(--mp-ink-rgb), 0.05);
+  color: rgba(var(--mp-ink-rgb), 0.85);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.shubhu-mp-clearButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.shubhu-mp-primaryButton {
+  flex: 1;
+  padding: 13px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--mp-accent-deep), var(--mp-accent-soft));
+  color: var(--theme-accent-contrast);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 10px 26px rgba(var(--theme-accent-rgb), 0.3);
+  cursor: pointer;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.shubhu-mp-primaryButton:hover {
+  transform: translateY(-1px);
+}
+
+.shubhu-mp-primaryButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+
+/* ── Sleep timer sheet ───────────────────────────────────────────────────── */
+.shubhu-mp-sleepStatus {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(var(--theme-accent-rgb), 0.18);
+  border-radius: 14px;
+  background: rgba(var(--theme-accent-rgb), 0.12);
+  flex-shrink: 0;
+}
+
+.shubhu-mp-sleepStatusIcon {
+  width: 24px;
+  height: 24px;
+  color: var(--mp-accent-soft);
+}
+
+.shubhu-mp-sleepStatus span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.shubhu-mp-sleepStatus strong {
+  font-size: 12px;
+  color: rgba(var(--mp-ink-rgb), 0.7);
+}
+
+.shubhu-mp-sleepStatus small {
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mp-accent-pale);
+}
+
+.shubhu-mp-sleepGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+  margin-bottom: 14px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-sleepOption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 8px;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.1);
+  border-radius: 14px;
+  background: rgba(var(--mp-ink-rgb), 0.07);
+  color: var(--mp-accent-pale);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.shubhu-mp-sleepOption:hover {
+  background: rgba(var(--mp-ink-rgb), 0.12);
+}
+
+.shubhu-mp-sleepOptionActive {
+  border-color: rgba(var(--theme-accent-rgb), 0.55);
+  background: rgba(var(--theme-accent-rgb), 0.22);
+  color: rgb(var(--mp-ink-rgb));
+  box-shadow: 0 0 18px rgba(var(--theme-accent-rgb), 0.18);
+}
+
+.shubhu-mp-sleepOptionWide {
+  grid-column: span 2;
+}
+
+.shubhu-mp-sleepOptionIcon {
+  width: 16px;
+  height: 16px;
+  color: var(--mp-accent-muted);
+}
+
+.shubhu-mp-customTimerRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  color: rgba(var(--mp-ink-rgb), 0.6);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-customTimerRow input {
+  width: 96px;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--mp-ink-rgb), 0.14);
+  border-radius: 10px;
+  outline: 0;
+  background: rgba(var(--mp-ink-rgb), 0.08);
+  color: rgb(var(--mp-ink-rgb));
+  font-family: inherit;
+  font-size: 13px;
+}
+
+/* ── Misc ────────────────────────────────────────────────────────────────── */
+/* A soft shadow keeps the bare heart readable over bright artwork now that the
+   control no longer has a dark plate behind it. */
+.shubhu-mp-heart {
+  width: 22px;
+  height: 22px;
+  color: rgb(var(--mp-ink-rgb));
+  filter: drop-shadow(0 1px 5px rgba(var(--mp-shadow-rgb), 0.65));
+}
+
+.shubhu-mp-heartFilled {
+  width: 22px;
+  height: 22px;
+  color: rgb(var(--mp-like-rgb));
+  fill: rgb(var(--mp-like-rgb));
+  filter: drop-shadow(0 1px 6px rgba(var(--mp-shadow-rgb), 0.55));
+}
+
+.shubhu-mp-chevron {
+  width: 21px;
+  height: 21px;
+}
+
+.shubhu-mp-spinner {
+  width: 25px;
+  height: 25px;
+  color: var(--mp-accent-soft);
+  animation: spin 900ms linear infinite;
+}
+
+.shubhu-mp-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  border: 1px solid rgba(var(--theme-accent-rgb), 0.25);
+  border-radius: 999px;
+  background: var(--mp-surface-strong);
+  backdrop-filter: blur(12px);
+  color: var(--mp-accent-pale);
+  font-size: 12.5px;
+  white-space: nowrap;
+  box-shadow: 0 12px 30px rgba(var(--mp-shadow-rgb), 0.4);
+  animation: toastIn 200ms ease-out both;
+}
+
+.shubhu-mp-noScrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.shubhu-mp-noScrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── Animations ──────────────────────────────────────────────────────────── */
+@keyframes mobileBgIn {
+  from {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes mobileBgOut {
+  from {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes sheetIn {
+  from {
+    /* Animate the independent `translate` property so the drag gesture's
+       inline `transform` is never overridden by the entrance animation. */
+    translate: 0 100%;
+    opacity: 0.8;
+  }
+  to {
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+
+@keyframes menuIn {
+  from {
+    transform: translateY(-6px) scale(0.97);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes toastIn {
+  from {
+    transform: translate(-50%, 8px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes eq {
+  from {
+    transform: scaleY(0.3);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes shubhuMpDownloadIconIn {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-mp-bgLayerIn,
+  .shubhu-mp-bgLayerOut,
+  .shubhu-mp-sheetIn,
+  .shubhu-mp-menuIn,
+  .shubhu-mp-toast,
+  .shubhu-mp-equalizer i {
+    animation: none;
+  }
+
+  .shubhu-mp-currentArt,
+  .shubhu-mp-lyricLine {
+    transition: none;
+  }
+
+  .shubhu-mp-downloadButton {
+    transition: none;
+  }
+
+  .shubhu-mp-downloadButton:active {
+    transform: none;
+  }
+
+  .shubhu-mp-downloadIcon {
+    animation: none;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Apple-style full-screen Now Playing — phone only, applied only when the
+   saved Home layout is "apple". The background is tinted from the current
+   artwork (same idea as Apple Music), and every other colour comes from the
+   active theme / --mp-* variables. Every selector is opt-in, so the committed
+   Old/New player is completely unaffected.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.shubhu-mp-appleBg {
+  position: absolute;
+  inset: 0;
+  background: var(--background);
+  background:
+    radial-gradient(
+      130% 70% at 50% 0%,
+      rgba(var(--apple-tint, 201, 176, 255), 0.5) 0%,
+      rgba(var(--apple-tint, 201, 176, 255), 0.16) 46%,
+      transparent 74%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, rgb(var(--apple-tint, 201, 176, 255)) 74%, #0b0812) 0%,
+      color-mix(in srgb, rgb(var(--apple-tint, 201, 176, 255)) 44%, #0b0812) 56%,
+      var(--background) 100%
+    );
+}
+
+/* Header: centred drag pill + three-dot menu, like the reference. */
+.shubhu-mp-appleHeader {
+  position: relative;
+  height: 56px;
+  padding: 0 12px 0 8px;
+  justify-content: space-between;
+}
+
+/* White chevron at the top-left: the reference-style "you can go down" hint. */
+.shubhu-mp-appleCloseButton {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.shubhu-mp-appleCloseButton svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 2.4;
+}
+
+.shubhu-mp-appleCloseButton:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.shubhu-mp-appleHeader::before {
+  display: none;
+}
+
+.shubhu-mp-appleHandle {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  width: 46px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(var(--mp-ink-rgb), 0.34);
+  transform: translateX(-50%);
+}
+
+.shubhu-mp-appleMenuButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgb(var(--mp-ink-rgb));
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.shubhu-mp-appleMenuButton:hover {
+  background: rgba(var(--mp-ink-rgb), 0.1);
+}
+
+.shubhu-mp-appleMenuButton:active {
+  background: rgba(var(--mp-ink-rgb), 0.16);
+}
+
+/* Player body: artwork → info → progress → transport → volume */
+.shubhu-mp-applePlayerView {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  padding: 4px 22px 8px;
+}
+
+.shubhu-mp-appleStage {
+  flex-shrink: 0;
+}
+
+.shubhu-mp-appleFrame {
+  width: min(86vw, 41dvh, 360px);
+}
+
+.shubhu-mp-appleArt {
+  border-radius: 6px;
+  border-color: rgba(var(--mp-ink-rgb), 0.1);
+  box-shadow: 0 26px 64px rgba(var(--mp-shadow-rgb), 0.45);
+}
+
+.shubhu-mp-appleSongInfo {
+  margin-top: clamp(16px, 3.4dvh, 30px);
+  width: 100%;
+  flex-shrink: 0;
+  text-align: left;
+}
+
+.shubhu-mp-appleTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.shubhu-mp-appleTitles {
+  flex: 1;
+  min-width: 0;
+}
+
+.shubhu-mp-appleSongTitle {
+  margin: 0;
+  font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+  font-size: clamp(19px, 5.2vw, 23px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: rgb(var(--mp-ink-rgb));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-appleSongArtist {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: rgba(var(--mp-ink-rgb), 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-appleTitleRow > .shubhu-mp-downloadButton {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  background: rgba(var(--mp-ink-rgb), 0.1);
+}
+
+/* Thin seek bar with the times underneath its ends (elapsed / −remaining). */
+.shubhu-mp-appleProgress {
+  margin-top: clamp(14px, 2.8dvh, 24px);
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-appleRange,
+.shubhu-mp-appleVolRange {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+
+.shubhu-mp-appleRange::-webkit-slider-thumb,
+.shubhu-mp-appleVolRange::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: rgb(var(--mp-ink-rgb));
+  box-shadow: 0 0 0 3px rgba(var(--mp-ink-rgb), 0.12);
+  cursor: pointer;
+}
+
+.shubhu-mp-appleRange::-moz-range-thumb,
+.shubhu-mp-appleVolRange::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(var(--mp-ink-rgb));
+  cursor: pointer;
+}
+
+.shubhu-mp-appleTimes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(var(--mp-ink-rgb), 0.66);
+}
+
+/* Transport: previous / large play-pause / next, no ring behind the play. */
+.shubhu-mp-appleControls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(38px, 16vw, 74px);
+  width: 100%;
+  margin-top: auto;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-appleSkip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--mp-ink-rgb));
+  cursor: pointer;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.shubhu-mp-appleSkip:active {
+  transform: scale(0.9);
+}
+
+.shubhu-mp-appleSkipIcon {
+  width: 30px;
+  height: 30px;
+  fill: currentColor;
+}
+
+.shubhu-mp-applePlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgb(var(--mp-ink-rgb));
+  cursor: pointer;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.shubhu-mp-applePlay:active {
+  transform: scale(0.94);
+}
+
+.shubhu-mp-applePlay:disabled {
+  opacity: 0.6;
+}
+
+.shubhu-mp-applePlayIcon {
+  width: 40px;
+  height: 40px;
+  fill: currentColor;
+}
+
+.shubhu-mp-applePlayGlyph {
+  margin-left: 3px;
+}
+
+/* Volume line: low → high, with the right speaker acting as mute/unmute. */
+.shubhu-mp-appleVolume {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: clamp(18px, 3.4dvh, 30px);
+  flex-shrink: 0;
+}
+
+.shubhu-mp-appleVolIcon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: rgba(var(--mp-ink-rgb), 0.88);
+}
+
+.shubhu-mp-appleVolButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.shubhu-mp-appleVolRange {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Bottom dock: three plain icon+label options, no glass plate. */
+.shubhu-mp-appleBottomBar {
+  gap: 0;
+  margin: 2px 26px calc(22px + env(safe-area-inset-bottom, 0px));
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+.shubhu-mp-appleBottomBar .shubhu-mp-bottomButton {
+  gap: 5px;
+  padding: 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: rgba(var(--mp-ink-rgb), 0.66);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.shubhu-mp-appleBottomBar .shubhu-mp-bottomButton + .shubhu-mp-bottomButton::before {
+  display: none;
+}
+
+.shubhu-mp-appleBottomBar .shubhu-mp-bottomButtonActive {
+  color: rgb(var(--mp-ink-rgb));
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.shubhu-mp-appleBottomBar .shubhu-mp-bottomIcon {
+  width: 20px;
+  height: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-mp-appleMenuButton,
+  .shubhu-mp-appleSkip,
+  .shubhu-mp-applePlay {
+    transition: none;
+  }
+}
+
+
+/* --------------------------------------------------------------------------
+   Apple player refinement � reference matched, phone only.
+   Everything here is scoped under .shubhu-mp-apple so the committed Old/New
+   player and the desktop player are unchanged.
+   -------------------------------------------------------------------------- */
+
+/* White ink regardless of the saved theme: the tinted backdrop is always
+   dark enough for white text (the reference look). */
+.shubhu-mp-apple {
+  --mp-ink-rgb: 255, 255, 255;
+  --mp-accent-pale: #ffffff;
+  --mp-accent-soft: #e6f5ea;
+  --mp-accent-muted: rgba(255, 255, 255, 0.74);
+  --mp-accent-text: #ffffff;
+}
+
+/* Softer, greener artwork tint (like the reference), not a near-black wash.
+   The tint is already a vivid, mid-lightness colour, so it is lightened at the
+   top and deepened at the bottom instead of being mixed with a pale grey. */
+.shubhu-mp-apple .shubhu-mp-appleBg {
+  transition: filter 420ms ease, transform 420ms ease;
+  background:
+    radial-gradient(
+      118% 56% at 50% 0%,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.07) 46%,
+      transparent 78%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, rgb(var(--apple-tint, 82, 132, 96)) 88%, #ffffff) 0%,
+      rgb(var(--apple-tint, 82, 132, 96)) 44%,
+      color-mix(in srgb, rgb(var(--apple-tint, 82, 132, 96)) 68%, #101f16) 100%
+    );
+}
+
+/* -- Header used by Lyrics and Queue (artwork row + heart + three dots) ----- */
+.shubhu-mp-appleTrackHeader {
+  position: relative;
+  flex-shrink: 0;
+  padding: 40px 22px 8px;
+}
+
+.shubhu-mp-appleTrackHeader .shubhu-mp-appleHandle {
+  top: 15px;
+}
+
+.shubhu-mp-appleTrackRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.shubhu-mp-appleTrackRow img {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.shubhu-mp-appleTrackMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.shubhu-mp-appleTrackMeta strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-appleTrackMeta small {
+  font-size: 12px;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.66);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-appleHeartButton {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.shubhu-mp-appleHeartButton:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.shubhu-mp-appleHeart,
+.shubhu-mp-appleHeartActive {
+  width: 22px;
+  height: 22px;
+}
+
+.shubhu-mp-appleTrackHeader .shubhu-mp-appleMenuButton {
+  margin-right: -8px;
+}
+
+.shubhu-mp-appleTrackHeaderExpanded {
+  padding-bottom: 2px;
+}
+
+.shubhu-mp-appleTrackHeaderExpanded .shubhu-mp-appleHeartButton,
+.shubhu-mp-appleTrackHeaderExpanded .shubhu-mp-appleMenuButton {
+  display: none;
+}
+
+/* -- Player: distribute the five blocks evenly, reference spacing ----------- */
+.shubhu-mp-apple .shubhu-mp-applePlayerView {
+  justify-content: space-evenly;
+  gap: 0;
+  padding: 16px 22px 12px;
+}
+
+.shubhu-mp-apple .shubhu-mp-appleFrame {
+  width: min(77vw, 37dvh, 330px);
+}
+
+.shubhu-mp-apple .shubhu-mp-appleSongInfo {
+  margin-top: 0;
+}
+
+.shubhu-mp-apple .shubhu-mp-appleProgress {
+  margin-top: 0;
+}
+
+.shubhu-mp-apple .shubhu-mp-appleControls {
+  margin-top: 0;
+  gap: clamp(48px, 19vw, 82px);
+}
+
+.shubhu-mp-apple .shubhu-mp-appleVolume {
+  margin-top: 0;
+}
+
+.shubhu-mp-apple .shubhu-mp-appleSongTitle {
+  font-size: clamp(20px, 5.4vw, 24px);
+}
+
+.shubhu-mp-apple .shubhu-mp-appleSongArtist {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.shubhu-mp-apple .shubhu-mp-appleTitleRow > .shubhu-mp-downloadButton {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+/* -- Lyrics: large reference typography, no accent slab --------------------- */
+.shubhu-mp-appleLyricsView {
+  position: relative;
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricsScroll {
+  padding: 26px 24px 30dvh;
+  /* The stream fades under the header and above the seek bar, like Apple. */
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    #000 46px,
+    #000 calc(100% - 72px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    #000 46px,
+    #000 calc(100% - 72px),
+    transparent 100%
+  );
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricsInner {
+  gap: clamp(15px, 2.5dvh, 24px);
+}
+
+/* Reference typography: big, bold, generous leading — never cramped. */
+.shubhu-mp-apple .shubhu-mp-lyricLine {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: clamp(24px, 7vw, 30px);
+  font-weight: 700;
+  line-height: 1.36;
+  letter-spacing: -0.015em;
+  transform: none;
+  color: rgba(255, 255, 255, 0.34);
+  text-shadow: none;
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricUpcoming {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricPast {
+  color: rgba(255, 255, 255, 0.28);
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricActive {
+  transform: none;
+  border: 0;
+  background: none;
+  color: #ffffff;
+  font-weight: 800;
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.16);
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricWordSung {
+  color: #ffffff;
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricWordCurrent {
+  color: #ffffff;
+  text-shadow: 0 0 20px rgba(255, 255, 255, 0.4);
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricWordUpcoming {
+  /* Clearly dimmer than the sung words, so the highlight actually reads. */
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricWordSung,
+.shubhu-mp-apple .shubhu-mp-lyricWordCurrent,
+.shubhu-mp-apple .shubhu-mp-lyricWordUpcoming {
+  transition: color 180ms linear, text-shadow 180ms linear;
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricRegional {
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.shubhu-mp-apple .shubhu-mp-lyricsViewExpanded .shubhu-mp-lyricsScroll {
+  padding-top: 22px;
+  padding-bottom: 38dvh;
+}
+
+/* Expanded lyrics: the artwork wash blurs away and the header recedes, so the
+   words own the whole screen (reference image 4). */
+.shubhu-mp-rootExpanded .shubhu-mp-appleBg {
+  filter: blur(34px) saturate(1.08);
+  transform: scale(1.12);
+}
+
+.shubhu-mp-rootExpanded .shubhu-mp-appleTrackHeader {
+  opacity: 0.4;
+  transition: opacity 320ms ease;
+}
+
+.shubhu-mp-rootExpanded .shubhu-mp-appleHeartButton,
+.shubhu-mp-rootExpanded .shubhu-mp-appleMenuButton {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shubhu-mp-apple.shubhu-mp-rootExpanded .shubhu-mp-lyricsInner {
+  gap: clamp(18px, 3dvh, 30px);
+}
+
+/* -- Shared compact footer for lyrics and queue ----------------------------- */
+.shubhu-mp-applePlaybackFooter {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.5dvh, 14px);
+  flex-shrink: 0;
+  padding: 4px 22px 6px;
+  transition:
+    max-height 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
+}
+
+.shubhu-mp-apple .shubhu-mp-applePlaybackFooter .shubhu-mp-appleProgress {
+  margin-top: 0;
+}
+
+.shubhu-mp-applePlaybackFooterHidden {
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Floating captions button + download, just above the seek bar. */
+.shubhu-mp-appleLyricsTools {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+}
+
+.shubhu-mp-appleToolButton {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.08);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.shubhu-mp-appleToolButton svg {
+  width: 17px;
+  height: 17px;
+}
+
+.shubhu-mp-appleToolButtonActive {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #2c4a36;
+}
+
+.shubhu-mp-appleLyricsTools > .shubhu-mp-downloadButton {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.shubhu-mp-appleToolsOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  border: 0;
+  background: transparent;
+}
+
+.shubhu-mp-appleToolsMenu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 31;
+  width: min(236px, 64vw);
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  background: rgba(52, 62, 55, 0.97);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
+  animation: menuIn 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: bottom left;
+}
+
+.shubhu-mp-appleToolsMenu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #ffffff;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shubhu-mp-appleToolsMenu button:first-child {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 9px 9px 0 0;
+}
+
+.shubhu-mp-appleToolsMenu button:last-child {
+  border-radius: 0 0 9px 9px;
+}
+
+.shubhu-mp-appleToolsMenu button:active {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.shubhu-mp-appleToolsMenu svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+/* -- Queue: three round controls, heading + Clear, tight rows --------------- */
+.shubhu-mp-appleQueueView {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.shubhu-mp-apple .shubhu-mp-queueScroll {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  padding: 2px 22px 26px;
+  /* Rows dissolve into the player footer instead of being sliced off. */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 34px), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 34px), transparent 100%);
+}
+
+.shubhu-mp-appleQueueControls {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 2px 0 18px;
+}
+
+.shubhu-mp-appleQueueControl {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 180ms ease;
+}
+
+.shubhu-mp-appleQueueControl svg {
+  width: 18px;
+  height: 18px;
+}
+
+.shubhu-mp-appleQueueControlActive {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.shubhu-mp-appleQueueControlActive::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateX(-50%);
+  box-shadow: 0 0 8px currentColor;
+}
+
+.shubhu-mp-appleQueueControl:active {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.shubhu-mp-appleQueueHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 2px 12px;
+}
+
+.shubhu-mp-appleQueueHeadText {
+  min-width: 0;
+}
+
+.shubhu-mp-appleQueueHeadText h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+}
+
+.shubhu-mp-appleQueueHeadText p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-appleQueueClear {
+  flex-shrink: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.68);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.shubhu-mp-appleQueueClear:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.shubhu-mp-apple .shubhu-mp-queueItem {
+  min-height: 58px;
+  padding: 5px 2px;
+  gap: 12px;
+  border-radius: 8px;
+}
+
+.shubhu-mp-apple .shubhu-mp-queueItem img {
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+}
+
+.shubhu-mp-apple .shubhu-mp-queueTitle {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.shubhu-mp-apple .shubhu-mp-queueArtist {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.shubhu-mp-apple .shubhu-mp-queueGripIcon {
+  display: none;
+}
+
+.shubhu-mp-apple .shubhu-mp-queueItemActive {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.shubhu-mp-apple .shubhu-mp-queueItemActive .shubhu-mp-queueTitle {
+  color: #ffffff;
+}
+
+.shubhu-mp-apple .shubhu-mp-queueItemActive .shubhu-mp-queueArtist {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.shubhu-mp-appleQueueFooter {
+  padding-bottom: 6px;
+}
+
+.shubhu-mp-appleQueueEmpty {
+  min-height: 200px;
+}
+
+.shubhu-mp-appleQueueEmpty strong {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+/* -- Bottom dock: lyrics � output � queue ----------------------------------- */
+.shubhu-mp-appleBottomBar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  margin: 0 22px calc(8px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+.shubhu-mp-appleDockButton {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.shubhu-mp-appleDockButton svg {
+  width: 22px;
+  height: 22px;
+}
+
+.shubhu-mp-appleDockButtonActive {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.shubhu-mp-appleDockSource {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 210px;
+  padding: 8px 15px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.17);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.shubhu-mp-appleDockSource:active {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.shubhu-mp-appleDockSource svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-appleDockSource span {
+  max-width: 160px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* -- Three-dot menu card (dark neutral, reference style) -------------------- */
+.shubhu-mp-menuApple {
+  top: calc(env(safe-area-inset-top, 0px) + 50px);
+  right: 14px;
+  width: min(286px, 76vw);
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  background: rgba(47, 47, 49, 0.97);
+  backdrop-filter: blur(30px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.shubhu-mp-menuApple .shubhu-mp-menuItem {
+  position: relative;
+  min-height: 50px;
+  padding: 0 10px;
+  border-radius: 0;
+  gap: 13px;
+  color: #f4f4f4;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+/* Hairline separators between rows, inset past the icon (reference menu). */
+.shubhu-mp-menuApple .shubhu-mp-menuItem + .shubhu-mp-menuItem::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 43px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.shubhu-mp-menuApple .shubhu-mp-menuItem:first-child {
+  border-radius: 14px 14px 0 0;
+}
+
+.shubhu-mp-menuApple .shubhu-mp-menuItem:last-child {
+  border-radius: 0 0 14px 14px;
+}
+
+.shubhu-mp-menuApple .shubhu-mp-menuItem:active {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.shubhu-mp-menuApple .shubhu-mp-menuIcon {
+  width: 18px;
+  height: 18px;
+  color: #eaeaea;
+}
+
+.shubhu-mp-menuApple .shubhu-mp-menuTimerState {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+/* -- Audio output sheet ----------------------------------------------------- */
+.shubhu-mp-appleSourceSheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-radius: 22px 22px 0 0;
+  background: linear-gradient(180deg, rgba(56, 56, 58, 0.98), rgba(35, 35, 37, 0.99));
+  backdrop-filter: blur(30px);
+  box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.5);
+  color: #ffffff;
+  /* The sheet is anchored to the bottom of the player; cap it so the rename
+     row can never slide off the bottom of a short screen. */
+  max-height: 88dvh;
+}
+
+.shubhu-mp-appleSourceTrack {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 2px 14px;
+}
+
+.shubhu-mp-appleSourceTrack img {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.shubhu-mp-appleSourceTrack span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shubhu-mp-appleSourceTrack strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-appleSourceTrack small {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.shubhu-mp-appleSourcePulse {
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.6);
+  animation: appleSourcePulse 1600ms ease-in-out infinite;
+}
+
+.shubhu-mp-appleSourceList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The sheet now holds two sections plus rename; only the middle scrolls. */
+.shubhu-mp-appleSourceScroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 4px;
+}
+
+.shubhu-mp-appleSourceSection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 4px 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.shubhu-mp-appleSourceLive {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(30, 215, 96, 0.18);
+  color: #9ff0be;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.shubhu-mp-appleSourceItem .shubhu-mp-appleSourceLabel small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-appleSourceItemActive .shubhu-mp-appleSourceLabel small {
+  color: rgba(20, 20, 20, 0.6);
+}
+
+.shubhu-mp-appleSourceDevice {
+  height: auto;
+  min-height: 58px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.shubhu-mp-appleSourceHint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 2px;
+  padding: 10px 16px;
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.78);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shubhu-mp-appleSourceHint svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-appleSourceEmpty {
+  margin: 0;
+  padding: 4px 6px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.shubhu-mp-appleSourceRenameRow {
+  padding: 6px 2px 2px;
+}
+
+.shubhu-mp-appleSourceRename {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 4px;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.62);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shubhu-mp-appleSourceRename svg {
+  width: 14px;
+  height: 14px;
+}
+
+.shubhu-mp-appleSourceRename small {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.shubhu-mp-appleSourceRenameForm {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.shubhu-mp-appleSourceRenameForm input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 19px;
+  background: rgba(0, 0, 0, 0.28);
+  color: #ffffff;
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.shubhu-mp-appleSourceRenameForm input:focus {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.shubhu-mp-appleSourceRenameForm button {
+  height: 38px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 19px;
+  background: #ffffff;
+  color: #141414;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.shubhu-mp-appleSourceItem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 52px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+/* The selected device IS its volume slider: white fill grows with the level
+   while the rest of the pill stays pale, exactly like the reference. */
+.shubhu-mp-appleSourceItemActive {
+  overflow: hidden;
+  touch-action: pan-y;
+  background: rgba(255, 255, 255, 0.58);
+  color: #141414;
+}
+
+.shubhu-mp-appleSourceItemActive::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: var(--source-volume, 50%);
+  background: #ffffff;
+  transition: width 90ms linear;
+}
+
+.shubhu-mp-appleSourceItem > * {
+  position: relative;
+  z-index: 1;
+}
+
+.shubhu-mp-appleSourceIcon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-appleSourceIcon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.shubhu-mp-appleSourceLabel {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shubhu-mp-appleSourceCheck {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.shubhu-mp-appleSourceItemActive .shubhu-mp-appleSourceIcon,
+.shubhu-mp-appleSourceItemActive .shubhu-mp-appleSourceCheck {
+  color: #141414;
+}
+
+@keyframes appleSourcePulse {
+  0%, 100% { opacity: 0.5; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-mp-appleSourcePulse {
+    animation: none;
+  }
+}
+
+/* Standard phone player: clearer artwork-blurred backdrop, scrolling title
+   marquee and one live lyric line under the artist. */
+.shubhu-mp-standard .shubhu-mp-bgLayer {
+  filter: blur(26px) saturate(1.35) brightness(0.74);
+  transform: scale(1.16);
+}
+
+.shubhu-mp-standard .shubhu-mp-bgVeil {
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.24) 0%,
+    rgba(8, 8, 10, 0.38) 44%,
+    rgba(6, 6, 8, 0.78) 100%
+  ) !important;
+}
+
+.shubhu-mp-standard .shubhu-mp-bgGlow {
+  opacity: 0.65;
+}
+
+.shubhu-mp-standard .shubhu-mp-songInfo {
+  width: 100%;
+  max-width: 340px;
+  text-align: left;
+}
+
+/* Title and artist stop at the same right boundary, before the download
+   button, so long names never spill past it. */
+.shubhu-mp-standard .shubhu-mp-songTitleRow {
+  grid-template-columns: minmax(0, 1fr) 44px;
+  column-gap: 2px;
+}
+
+.shubhu-mp-standard .shubhu-mp-songArtist {
+  margin-top: -2px;
+  padding-right: 44px;
+  text-align: left;
+}
+
+.shubhu-mp-titleMarquee {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 90%, transparent 100%);
+}
+
+.shubhu-mp-titleMarquee.is-static {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.shubhu-mp-titleMeasure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.shubhu-mp-titleStatic {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shubhu-mp-titleTrack {
+  display: flex;
+  width: max-content;
+  animation: shubhuMpTitleMarquee 18s linear infinite;
+  will-change: transform;
+}
+
+/* Paused music: stop the marquee and jump back to the first letter at once. */
+.shubhu-mp-titleTrack.is-paused {
+  animation: none;
+  transform: translateX(0);
+}
+
+.shubhu-mp-titleItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 12px;
+  white-space: nowrap;
+}
+
+.shubhu-mp-titleItem .shubhu-mp-songTitle {
+  overflow: visible;
+  font-size: clamp(19px, 5.2vw, 23px);
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.shubhu-mp-titleDot {
+  font-size: 15px;
+  color: rgba(var(--mp-ink-rgb), 0.5);
+}
+
+.shubhu-mp-songLyric {
+  display: block;
+  width: 100%;
+  margin: 18px 0 0;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  color: rgba(var(--mp-ink-rgb), 0.92);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.shubhu-mp-songLyric:active {
+  opacity: 0.85;
+}
+
+.shubhu-mp-songLyricText {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.shubhu-mp-songLyricWord {
+  display: inline-block;
+  margin-right: 0.28em;
+  white-space: nowrap;
+}
+
+.shubhu-mp-songLyricWord.is-active {
+  filter: drop-shadow(0 0 4px rgba(var(--mp-ink-rgb), 0.16));
+}
+
+.shubhu-mp-songLyricChar {
+  color: rgba(var(--mp-ink-rgb), 0.5);
+  transition:
+    color 160ms linear,
+    text-shadow 160ms linear;
+}
+
+.shubhu-mp-songLyricChar.is-lit {
+  color: rgb(var(--mp-ink-rgb));
+  text-shadow:
+    0 0 6px rgba(var(--mp-ink-rgb), 0.3),
+    0 0 10px rgba(var(--mp-ink-rgb), 0.12);
+}
+
+/* Silent / instrumental part: glowing "music" with wave dots. */
+.shubhu-mp-songMusic {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: rgba(var(--mp-ink-rgb), 0.92);
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.shubhu-mp-songMusicText {
+  text-shadow:
+    0 0 6px rgba(var(--mp-ink-rgb), 0.3),
+    0 0 10px rgba(var(--mp-ink-rgb), 0.12);
+}
+
+.shubhu-mp-songMusicWave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 13px;
+}
+
+.shubhu-mp-songMusicWave i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px rgba(var(--mp-ink-rgb), 0.55);
+  animation: shubhuMpMusicWave 1s ease-in-out infinite;
+}
+
+.shubhu-mp-songMusicWave i:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.shubhu-mp-songMusicWave i:nth-child(3) {
+  animation-delay: 0.24s;
+}
+
+.shubhu-mp-songMusicWave i:nth-child(4) {
+  animation-delay: 0.36s;
+}
+
+.shubhu-mp-songMusicWave i:nth-child(5) {
+  animation-delay: 0.48s;
+}
+
+/* The wave freezes with playback and resumes from the same frame. */
+.shubhu-mp-songMusic.is-paused .shubhu-mp-songMusicWave i {
+  animation-play-state: paused;
+}
+
+@keyframes shubhuMpMusicWave {
+  0%,
+  100% {
+    transform: translateY(0.8px) scale(0.95);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translateY(-1px) scale(1.05);
+    opacity: 1;
+  }
+}
+
+.shubhu-mp-standard .shubhu-mp-headerSpacer {
+  width: 38px;
+  height: 38px;
+}
+
+/* Circulation transcript button: slightly larger and a little higher. */
+.shubhu-mp-standard .shubhu-mp-transcriptButton {
+  width: 38px;
+  height: 38px;
+  transform: translateY(-4px);
+}
+
+.shubhu-mp-standard .shubhu-mp-transcriptButton svg {
+  width: 19px;
+  height: 19px;
+}
+
+/* Standard lyrics view: lighter roman text, 50% for non-playing lines, and a
+   sweep highlight on both the transcript and the original line. */
+.shubhu-mp-standard .shubhu-mp-lyricLine {
+  font-weight: 500;
+}
+
+.shubhu-mp-standard .shubhu-mp-lyricActive {
+  font-weight: 600;
+}
+
+.shubhu-mp-standard .shubhu-mp-lyricUpcoming {
+  color: rgba(var(--mp-ink-rgb), 0.5);
+}
+
+.shubhu-mp-standard .shubhu-mp-lyricPast {
+  color: rgba(var(--mp-ink-rgb), 0.3);
+}
+
+.shubhu-mp-standard .shubhu-mp-lyricSweepChar {
+  color: rgba(var(--mp-ink-rgb), 0.5);
+  transition:
+    color 160ms linear,
+    text-shadow 160ms linear;
+}
+
+.shubhu-mp-standard .shubhu-mp-lyricSweepChar.is-lit {
+  color: rgb(var(--mp-ink-rgb));
+  text-shadow:
+    0 0 6px rgba(var(--mp-ink-rgb), 0.3),
+    0 0 10px rgba(var(--mp-ink-rgb), 0.12);
+}
+
+.shubhu-mp-standard .shubhu-mp-lyricRegional {
+  font-weight: 400;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-mp-standard .shubhu-mp-lyricSweepChar {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-mp-songMusicWave i {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
+/* 5 s hold at the first letter, one full scroll, 5 s hold at the end, repeat. */
+@keyframes shubhuMpTitleMarquee {
+  0%,
+  27.78% {
+    transform: translateX(0);
+  }
+  72.22%,
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-mp-titleTrack {
+    animation: none;
+  }
+}
+
+/* Phone lyrics open: fallback soft upward bloom for browsers without the
+   View Transitions API (and consistent easing with the native transition). */
+.shubhu-mp-lyricsEntering .shubhu-mp-lyricsHeader,
+.shubhu-mp-lyricsEntering .shubhu-mp-appleTrackHeader {
+  animation: shubhuMpLyricsHeaderIn 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.shubhu-mp-lyricsEntering .shubhu-mp-lyricsScroll {
+  animation: shubhuMpLyricsStreamIn 720ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 50% 78%;
+}
+.shubhu-mp-lyricsEntering .shubhu-mp-lyricsFooter,
+.shubhu-mp-lyricsEntering .shubhu-mp-applePlaybackFooter,
+.shubhu-mp-lyricsEntering .shubhu-mp-bottomBar {
+  animation: shubhuMpLyricsFooterIn 640ms cubic-bezier(0.16, 1, 0.3, 1) 90ms both;
+}
+@keyframes shubhuMpLyricsHeaderIn {
+  from { opacity: 0; transform: translateY(-14px); filter: blur(5px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+@keyframes shubhuMpLyricsStreamIn {
+  from { opacity: 0; transform: translateY(46px) scale(0.93); filter: blur(10px); }
+  55% { opacity: 1; }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+@keyframes shubhuMpLyricsFooterIn {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-mp-lyricsEntering .shubhu-mp-lyricsHeader,
+  .shubhu-mp-lyricsEntering .shubhu-mp-appleTrackHeader,
+  .shubhu-mp-lyricsEntering .shubhu-mp-lyricsScroll,
+  .shubhu-mp-lyricsEntering .shubhu-mp-lyricsFooter,
+  .shubhu-mp-lyricsEntering .shubhu-mp-applePlaybackFooter,
+  .shubhu-mp-lyricsEntering .shubhu-mp-bottomBar {
+    animation: none;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Phone motion upgrades (MobilePlayer only; desktop never loads these rules)
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Artwork glow tinted by the current cover's dominant colour. */
+.shubhu-mp-artGlow {
+  position: absolute;
+  inset: -12%;
+  z-index: 0;
+  border-radius: 32px;
+  filter: blur(24px) saturate(1.15);
+  opacity: 0.72;
+  pointer-events: none;
+  animation: shubhuMpArtGlowIn 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.shubhu-mp-artworkFrame > .shubhu-mp-currentArt,
+.shubhu-mp-artworkFrame > .shubhu-mp-neighbourArt {
+  z-index: 1;
+}
+
+.shubhu-mp-currentArt img {
+  will-change: transform;
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-mp-neighbourArt {
+  transition: opacity 180ms ease-out, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes shubhuMpArtGlowIn {
+  from { opacity: 0; transform: scale(0.82); }
+  to { opacity: 0.72; transform: scale(1); }
+}
+
+/* Song title / artist soft crossfade when the track changes. */
+.shubhu-mp-infoIn {
+  animation: shubhuMpInfoIn 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes shubhuMpInfoIn {
+  from { opacity: 0; translate: 0 8px; filter: blur(3px); }
+  to { opacity: 1; translate: 0 0; filter: blur(0); }
+}
+
+/* Lyrics: active line breathes a soft glow; other lines sit slightly soft. */
+.shubhu-mp-lyricLine {
+  transition:
+    color 420ms ease,
+    opacity 420ms ease,
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms ease,
+    background 320ms ease,
+    text-shadow 420ms ease,
+    filter 420ms ease;
+}
+
+.shubhu-mp-lyricLine:not(.shubhu-mp-lyricActive) {
+  filter: blur(0.35px);
+}
+
+.shubhu-mp-lyricActive {
+  animation: shubhuMpLyricBreath 3.4s ease-in-out infinite;
+}
+
+@keyframes shubhuMpLyricBreath {
+  0%, 100% {
+    text-shadow:
+      0 0 22px rgba(var(--theme-accent-rgb), 0.28),
+      0 2px 12px rgba(var(--mp-shadow-rgb), 0.35);
+  }
+  50% {
+    text-shadow:
+      0 0 34px rgba(var(--theme-accent-rgb), 0.52),
+      0 2px 14px rgba(var(--mp-shadow-rgb), 0.4);
+  }
+}
+
+/* Queue: rows slide in softly when the queue opens (translate does not touch
+   the drag-reorder transform). */
+.shubhu-mp-queueView .shubhu-mp-queueItem {
+  animation: shubhuMpQueueIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.shubhu-mp-queueView .shubhu-mp-queueItem:nth-child(2) { animation-delay: 35ms; }
+.shubhu-mp-queueView .shubhu-mp-queueItem:nth-child(3) { animation-delay: 70ms; }
+.shubhu-mp-queueView .shubhu-mp-queueItem:nth-child(4) { animation-delay: 105ms; }
+.shubhu-mp-queueView .shubhu-mp-queueItem:nth-child(5) { animation-delay: 140ms; }
+.shubhu-mp-queueView .shubhu-mp-queueItem:nth-child(6) { animation-delay: 175ms; }
+.shubhu-mp-queueView .shubhu-mp-queueItem:nth-child(n + 7) { animation-delay: 200ms; }
+
+@keyframes shubhuMpQueueIn {
+  from { opacity: 0; translate: 18px 0; filter: blur(3px); }
+  to { opacity: 1; translate: 0 0; filter: blur(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-mp-artGlow,
+  .shubhu-mp-infoIn,
+  .shubhu-mp-lyricActive,
+  .shubhu-mp-queueView .shubhu-mp-queueItem {
+    animation: none;
+  }
+  .shubhu-mp-lyricLine:not(.shubhu-mp-lyricActive) {
+    filter: none;
+  }
+  .shubhu-mp-currentArt img,
+  .shubhu-mp-neighbourArt {
+    transition: none;
+  }
+}
+
+/* Bottom dock also follows the finger downward to minimize the player. */
+.shubhu-mp-bottomBar {
+  touch-action: none;
+}

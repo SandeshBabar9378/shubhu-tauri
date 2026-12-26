@@ -23,9 +23,7 @@ import android.util.Log
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
-import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -295,14 +293,6 @@ object YtResolver {
   // InnerTubeX (the extraction library OpenTune uses) with a BotGuard PO token
   // minted in a WebView. YouTube caps token-less links after ~1 MB of audio;
   // a PO token removes that cap, so full songs stream and download.
-  @Volatile private var appContextRef: Context? = null
-  private var ktorClient: HttpClient? = null
-  @Volatile private var ytStreams: YouTubeStreams? = null
-
-  fun init(context: Context) {
-    appContextRef = context.applicationContext
-  }
-
   @Synchronized
   private fun ensureStreams(): YouTubeStreams? {
     ytStreams?.let { return it }
@@ -1255,7 +1245,7 @@ class ShubhuDownloadService : Service() {
  * It drives the native Media3 player directly and resolves/downloads audio
  * with the phone's own network (no CORS, no datacenter IP issues).
  */
-class ShubhuNativeBridge(private val activity: Activity) {
+object ShubhuNativeBridge(private val activity: Activity) {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val appContext: Context get() = activity.applicationContext
 
@@ -1512,7 +1502,6 @@ class ShubhuNativeBridge(private val activity: Activity) {
   // ── Public Music folder (optional Storage Access Framework fallback) ─────
   // Kept only for explicit advanced folder operations. The normal audio
   // permission and MediaStore scanning flow never launches this picker.
-
   @JavascriptInterface
   fun publicStorageStatus(): String = try {
     ShubhuPublicStorage.status(appContext)

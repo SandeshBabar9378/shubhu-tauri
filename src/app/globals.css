@@ -1,0 +1,4161 @@
+﻿@import "tailwindcss";
+
+/* One type system for the whole app. Sora is the interface voice; Fraunces
+   is the editorial voice used by the greeting and shelf headings. */
+@theme inline {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+}
+
+:root,
+[data-theme="aurora"] {
+  /* Aurora Glow â€” deep charcoal/midnight purple with soft violet illumination */
+  --background: #0b0812;
+  --foreground: #f4f0fb;
+  --shubhu-green: #c9b0ff;
+  --theme-accent: #c9b0ff;
+  --theme-accent-strong: #e2d3ff;
+  --theme-accent-contrast: #180f27;
+  --theme-accent-rgb: 201, 176, 255;
+  /* Mobile full-screen player palette (the original purple presentation). */
+  --mp-ink-rgb: 246, 239, 255;
+  --mp-shadow-rgb: 0, 0, 0;
+  --mp-surface: #1a1226;
+  --mp-surface-strong: rgba(29, 19, 47, 0.95);
+  --mp-sheet-bg: linear-gradient(180deg, rgba(40, 26, 62, 0.97), rgba(16, 10, 28, 0.99));
+  --mp-veil-bg: linear-gradient(180deg, rgba(12, 6, 24, 0.58) 0%, rgba(10, 6, 20, 0.84) 46%, rgba(7, 4, 14, 0.97) 100%);
+  --mp-accent-text: #c9b0ff;
+  --mp-accent-soft: #e2d3ff;
+  --mp-accent-pale: #f4ecff;
+  --mp-accent-muted: #c4b2e6;
+  --mp-accent-deep: #b79aff;
+  --mp-positive: #14e88d;
+  --mp-negative-rgb: 255, 155, 155;
+  --mp-like-rgb: 255, 77, 141;
+  --theme-glow-rgb: 168, 85, 247;
+  --theme-secondary-rgb: 124, 58, 237;
+  --theme-edge-rgb: 196, 181, 253;
+  --theme-slider-track: rgba(255, 255, 255, 0.16);
+  --player-surface-rgb: 20, 13, 34;
+  --carousel-glow: rgba(139, 92, 246, 0.38);
+  --carousel-base: rgba(17, 11, 29, 0.96);
+  --carousel-veil-top: rgba(10, 7, 18, 0.82);
+  --carousel-veil-mid: rgba(10, 7, 18, 0.52);
+  --carousel-veil-bottom: rgba(10, 7, 18, 0.9);
+  --theme-atmosphere:
+    radial-gradient(ellipse 72% 46% at 50% -8%, rgba(var(--theme-glow-rgb), 0.26) 0%, rgba(var(--theme-secondary-rgb), 0.12) 42%, transparent 74%),
+    radial-gradient(ellipse 46% 40% at 8% 92%, rgba(var(--theme-accent-rgb), 0.14) 0%, transparent 72%),
+    radial-gradient(ellipse 42% 38% at 94% 28%, rgba(var(--theme-secondary-rgb), 0.2) 0%, transparent 74%),
+    linear-gradient(158deg, #0b0812 0%, #171025 48%, #090711 100%);
+  /* Shared semantic surfaces (one definition per theme, no component hex). */
+  --theme-card: rgba(21, 12, 36, 0.7);
+  --theme-card-strong: rgba(18, 10, 30, 0.92);
+  --theme-card-border: rgba(124, 58, 237, 0.4);
+  --theme-border: rgba(255, 255, 255, 0.1);
+  --theme-lavender: #c4b5fd;
+  --theme-lavender-rgb: 196, 181, 253;
+  --theme-icon: #a855f7;
+  --theme-icon-rgb: 168, 85, 247;
+  --theme-art-placeholder: #120a1e;
+  --theme-menu-bg: #160d27;
+  --theme-header-bg: rgba(16, 11, 25, 0.82);
+  --theme-nav-bg: rgba(11, 8, 18, 0.95);
+  --theme-mini-player-bg: rgba(13, 7, 22, 0.95);
+  --theme-night-sky: linear-gradient(180deg, #1d1033 0%, #170b2b 40%, #0d0619 68%, #000000 100%);
+  --theme-skyline-far: #170b2b;
+  --theme-skyline-near: #0a0514;
+  --theme-night-fade: #000000;
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(168, 85, 247, 0.28) 0%, rgba(168, 85, 247, 0.09) 48%, transparent 78%);
+  --theme-eq-bar: linear-gradient(180deg, #c4b5fd 0%, #a855f7 55%, #7c3aed 100%);
+  --theme-moon-glow: radial-gradient(closest-side, rgba(168, 85, 247, 0.5), rgba(124, 58, 237, 0.22) 55%, transparent 78%);
+  --theme-moon-core: radial-gradient(circle at 35% 32%, #f5f0ff 0%, #d8c7fb 45%, #a855f7 100%);
+  --theme-speed-fill: radial-gradient(circle at 32% 28%, #45217c 0%, #2a1450 55%, #150a2b 100%);
+  --theme-speed-glow: radial-gradient(closest-side, transparent 68%, rgba(168, 85, 247, 0.45) 84%, transparent 100%);
+  --mix-gradient-1: linear-gradient(135deg, #5b21b6 0%, #3b1a7a 50%, #170b2e 100%);
+  --mix-gradient-2: linear-gradient(135deg, #7c3aed 0%, #4c1d95 50%, #1e1033 100%);
+  --mix-gradient-3: linear-gradient(135deg, #6d28d9 0%, #312e81 50%, #0f0a24 100%);
+  --mix-gradient-4: linear-gradient(135deg, #a855f7 0%, #6d28d9 50%, #241040 100%);
+  --mix-gradient-5: linear-gradient(135deg, #8b5cf6 0%, #5b21b6 50%, #1b0f33 100%);
+  --mix-gradient-6: linear-gradient(135deg, #4c1d95 0%, #241b4d 50%, #0c081c 100%);
+  --mix-gradient-7: linear-gradient(135deg, #3b0f6e 0%, #1f1147 50%, #070313 100%);
+  --placeholder-gradient-1: linear-gradient(135deg, #5b21b6 0%, #1e1033 100%);
+  --placeholder-gradient-2: linear-gradient(135deg, #7c3aed 0%, #241040 100%);
+  --placeholder-gradient-3: linear-gradient(135deg, #4c1d95 0%, #0f0a24 100%);
+  --placeholder-gradient-4: linear-gradient(135deg, #8b5cf6 0%, #1b0f33 100%);
+  --home-mood-1: linear-gradient(135deg, #1d4ed8 0%, #1e1b4b 100%);
+  --home-mood-2: linear-gradient(135deg, #be123c 0%, #831843 100%);
+  --home-mood-3: linear-gradient(135deg, #d97706 0%, #7c2d12 100%);
+  --home-mood-4: linear-gradient(135deg, #047857 0%, #134e4a 100%);
+  --home-mood-5: linear-gradient(135deg, #7e22ce 0%, #0f172a 100%);
+  --home-mood-6: linear-gradient(135deg, #0369a1 0%, #172554 100%);
+  --home-mood-7: linear-gradient(135deg, #a16207 0%, #7c2d12 100%);
+  --home-mood-8: linear-gradient(135deg, #6d28d9 0%, #3b0764 100%);
+  --home-category-1: linear-gradient(135deg, #9333ea 0%, #1e1b4b 100%);
+  --home-category-2: linear-gradient(135deg, #e11d48 0%, #831843 100%);
+  --home-category-3: linear-gradient(135deg, #d97706 0%, #713f12 100%);
+  --home-category-4: linear-gradient(135deg, #059669 0%, #115e59 100%);
+  --home-category-5: linear-gradient(135deg, #2563eb 0%, #164e63 100%);
+  --home-category-6: linear-gradient(135deg, #ea580c 0%, #7f1d1d 100%);
+  /* Phone-only palette. These are the only surfaces the mobile Home, dock and
+     mini player read, so changing data-theme recolours the phone chrome too
+     instead of leaving it stuck on the default violet. Text, accents and
+     glows come from the theme variables above. */
+  --mobile-home-bg: linear-gradient(180deg, #0f0b1a 0%, #1a1028 42%, #130d21 72%, #0f0b1a 100%);
+  --mobile-surface: #171024;
+  --mobile-surface-border: rgba(201, 176, 255, 0.14);
+  --mobile-mix-bg: linear-gradient(158deg, rgba(43, 29, 66, 0.9) 0%, rgba(25, 16, 41, 0.94) 100%);
+  --mobile-nav-bg: linear-gradient(180deg, rgba(44, 29, 71, 0.92) 0%, rgba(16, 8, 31, 0.98) 100%);
+  --mobile-nav-border: rgba(167, 139, 250, 0.22);
+  --mobile-mini-bg: linear-gradient(180deg, rgba(46, 32, 69, 0.93) 0%, rgba(24, 16, 40, 0.96) 100%);
+  --mobile-mini-border: rgba(201, 176, 255, 0.14);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(139, 92, 246, 0.62) 0%, rgba(190, 24, 93, 0.3) 46%, rgba(15, 11, 26, 0.32) 100%);
+  /* Artwork overlays keep light copy in every theme, including light themes. */
+  --mobile-feature-title: #ffffff;
+  --mobile-feature-subtitle: rgba(255, 255, 255, 0.72);
+  --color-white: #f7f3fd;
+  --color-black: #0b0812;
+  --color-neutral-950: #100b19;
+  --color-neutral-900: #191129;
+  --color-neutral-800: #271d3b;
+  --color-neutral-700: #372a50;
+  /* Muted text must still clear 4.5:1 on the #0b0812 ground; these were
+     previously decoration-only values used for readable labels. */
+  --color-neutral-600: #887da8;
+  --color-neutral-500: #9b90b9;
+  --color-neutral-400: #a99cc3;
+  --color-neutral-300: #c9bfdb;
+  --color-neutral-200: #ded7eb;
+  --color-neutral-100: #efeaf7;
+  --color-neutral-50: #f8f5fc;
+  --color-emerald-200: #eadcfd;
+  --color-emerald-300: #d9c5fc;
+  --color-emerald-400: #cdb5fb;
+  --color-emerald-500: #c9b0ff;
+  --color-emerald-600: #a988f0;
+  --color-emerald-700: #8767cf;
+  --color-fuchsia-600: #8b5cf6;
+  --color-blue-600: #6d5bd0;
+  color-scheme: dark;
+  /* Theme selector previews (fixed swatches, independent of the active theme). */
+  --swatch-ocean: radial-gradient(circle at 28% 24%, rgba(103, 232, 249, 0.9) 0%, transparent 30%), radial-gradient(circle at 74% 72%, rgba(45, 212, 191, 0.7) 0%, transparent 34%), linear-gradient(135deg, #041414 0%, #0b3a38 55%, #0a5a55 100%);
+  --swatch-aurora: radial-gradient(circle at 30% 25%, rgba(216, 180, 254, 0.82) 0%, transparent 30%), radial-gradient(circle at 72% 70%, rgba(139, 92, 246, 0.72) 0%, transparent 34%), linear-gradient(135deg, #0b0812 0%, #2b1b45 55%, #5b3b8c 100%);
+  --swatch-graphite: linear-gradient(100deg, #2a2622 0%, #2a2622 40%, #d8d4cb 40%, #d8d4cb 72%, #7c8f82 72%, #7c8f82 100%);
+  --swatch-og: radial-gradient(circle at 22% 24%, rgba(255, 255, 255, 0.85) 0%, transparent 32%), radial-gradient(circle at 78% 74%, rgba(255, 45, 70, 0.6) 0%, transparent 34%), linear-gradient(135deg, #000000 0%, #0d0d0d 55%, #1c1c1c 100%);
+  /* Height reserved for the fixed player bar (bar + its bottom offset). */
+  --player-height: 120px;
+  /* Fixed phone chrome: bottom-nav offset and mini-player height. Pages with
+     their own scroll container use these to keep their last row above both. */
+  --mobile-bottom-nav-height: 84px;
+  --mobile-mini-player-height: 74px;
+  --mobile-chrome-height: calc(
+    var(--mobile-bottom-nav-height) + var(--mobile-mini-player-height) +
+      env(safe-area-inset-bottom)
+  );
+}
+
+[data-theme="ocean"] {
+  /* Ocean Glow â€” deep oceanic teal with luminous cyan/turquoise light */
+  --background: #041414;
+  --foreground: #eafaf7;
+  --shubhu-green: #62e6d3;
+  --theme-accent: #62e6d3;
+  --theme-accent-strong: #9ff5e8;
+  --theme-accent-contrast: #031a18;
+  --theme-accent-rgb: 98, 230, 211;
+  /* Mobile full-screen player â€” teal/cyan equivalents. */
+  --mp-ink-rgb: 234, 250, 247;
+  --mp-shadow-rgb: 0, 0, 0;
+  --mp-surface: #052421;
+  --mp-surface-strong: rgba(4, 26, 26, 0.95);
+  --mp-sheet-bg: linear-gradient(180deg, rgba(6, 47, 45, 0.97), rgba(3, 22, 22, 0.99));
+  --mp-veil-bg: linear-gradient(180deg, rgba(3, 22, 22, 0.58) 0%, rgba(3, 17, 17, 0.84) 46%, rgba(2, 11, 12, 0.97) 100%);
+  --mp-accent-text: #62e6d3;
+  --mp-accent-soft: #9ff5e8;
+  --mp-accent-pale: #d9f1ec;
+  --mp-accent-muted: #8fc9bd;
+  --mp-accent-deep: #22d3ee;
+  --mp-positive: #14e88d;
+  --mp-negative-rgb: 255, 155, 155;
+  --mp-like-rgb: 255, 77, 141;
+  --theme-glow-rgb: 34, 211, 238;
+  --theme-secondary-rgb: 14, 165, 233;
+  --theme-edge-rgb: 153, 246, 228;
+  --theme-slider-track: rgba(255, 255, 255, 0.16);
+  --player-surface-rgb: 6, 30, 30;
+  --carousel-glow: rgba(20, 184, 166, 0.38);
+  --carousel-base: rgba(5, 24, 24, 0.96);
+  --carousel-veil-top: rgba(3, 17, 18, 0.82);
+  --carousel-veil-mid: rgba(3, 17, 18, 0.52);
+  --carousel-veil-bottom: rgba(3, 17, 18, 0.9);
+  --theme-atmosphere:
+    radial-gradient(ellipse 72% 46% at 50% -8%, rgba(var(--theme-glow-rgb), 0.24) 0%, rgba(var(--theme-secondary-rgb), 0.12) 42%, transparent 74%),
+    radial-gradient(ellipse 46% 40% at 8% 92%, rgba(var(--theme-accent-rgb), 0.14) 0%, transparent 72%),
+    radial-gradient(ellipse 42% 38% at 94% 28%, rgba(var(--theme-secondary-rgb), 0.18) 0%, transparent 74%),
+    linear-gradient(158deg, #041414 0%, #0a2f2d 48%, #030d12 100%);
+  /* Ocean Glow â€” teal/cyan equivalents of every shared surface. */
+  --theme-card: rgba(5, 24, 24, 0.72);
+  --theme-card-strong: rgba(4, 20, 20, 0.92);
+  --theme-card-border: rgba(34, 211, 238, 0.38);
+  --theme-border: rgba(255, 255, 255, 0.1);
+  --theme-lavender: #9ff5e8;
+  --theme-lavender-rgb: 159, 245, 232;
+  --theme-icon: #22d3ee;
+  --theme-icon-rgb: 34, 211, 238;
+  --theme-art-placeholder: #052421;
+  --theme-menu-bg: #062624;
+  --theme-header-bg: rgba(6, 29, 29, 0.85);
+  --theme-nav-bg: rgba(4, 20, 20, 0.95);
+  --theme-mini-player-bg: rgba(4, 22, 22, 0.95);
+  --theme-night-sky: linear-gradient(180deg, #063d3d 0%, #06302f 40%, #031a1b 68%, #041414 100%);
+  --theme-skyline-far: #06302f;
+  --theme-skyline-near: #031a1b;
+  --theme-night-fade: #041414;
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(34, 211, 238, 0.26) 0%, rgba(34, 211, 238, 0.08) 48%, transparent 78%);
+  --theme-eq-bar: linear-gradient(180deg, #c9fff6 0%, #22d3ee 55%, #0e7490 100%);
+  --theme-moon-glow: radial-gradient(closest-side, rgba(34, 211, 238, 0.5), rgba(14, 165, 233, 0.22) 55%, transparent 78%);
+  --theme-moon-core: radial-gradient(circle at 35% 32%, #f0fffd 0%, #9ff5e8 45%, #22d3ee 100%);
+  --theme-speed-fill: radial-gradient(circle at 32% 28%, #0e5f5a 0%, #093b3a 55%, #041e1e 100%);
+  --theme-speed-glow: radial-gradient(closest-side, transparent 68%, rgba(34, 211, 238, 0.45) 84%, transparent 100%);
+  --mix-gradient-1: linear-gradient(135deg, #0f766e 0%, #115e59 50%, #052e2b 100%);
+  --mix-gradient-2: linear-gradient(135deg, #14b8a6 0%, #0f766e 50%, #042f2e 100%);
+  --mix-gradient-3: linear-gradient(135deg, #0891b2 0%, #155e75 50%, #083344 100%);
+  --mix-gradient-4: linear-gradient(135deg, #22d3ee 0%, #0891b2 50%, #164e63 100%);
+  --mix-gradient-5: linear-gradient(135deg, #2dd4bf 0%, #0d9488 50%, #134e4a 100%);
+  --mix-gradient-6: linear-gradient(135deg, #0e7490 0%, #164e63 50%, #082f49 100%);
+  --mix-gradient-7: linear-gradient(135deg, #155e75 0%, #0c4a6e 50%, #082f49 100%);
+  --placeholder-gradient-1: linear-gradient(135deg, #0f766e 0%, #052e2b 100%);
+  --placeholder-gradient-2: linear-gradient(135deg, #14b8a6 0%, #042f2e 100%);
+  --placeholder-gradient-3: linear-gradient(135deg, #0891b2 0%, #083344 100%);
+  --placeholder-gradient-4: linear-gradient(135deg, #2dd4bf 0%, #134e4a 100%);
+  --home-mood-1: linear-gradient(135deg, #0e7490 0%, #083344 100%);
+  --home-mood-2: linear-gradient(135deg, #0d9488 0%, #134e4a 100%);
+  --home-mood-3: linear-gradient(135deg, #14b8a6 0%, #115e59 100%);
+  --home-mood-4: linear-gradient(135deg, #06b6d4 0%, #155e75 100%);
+  --home-mood-5: linear-gradient(135deg, #22d3ee 0%, #0e7490 100%);
+  --home-mood-6: linear-gradient(135deg, #0891b2 0%, #082f49 100%);
+  --home-mood-7: linear-gradient(135deg, #2dd4bf 0%, #0f766e 100%);
+  --home-mood-8: linear-gradient(135deg, #67e8f9 0%, #0e7490 100%);
+  --home-category-1: linear-gradient(135deg, #22d3ee 0%, #164e63 100%);
+  --home-category-2: linear-gradient(135deg, #2dd4bf 0%, #115e59 100%);
+  --home-category-3: linear-gradient(135deg, #5eead4 0%, #0f766e 100%);
+  --home-category-4: linear-gradient(135deg, #06b6d4 0%, #155e75 100%);
+  --home-category-5: linear-gradient(135deg, #38bdf8 0%, #0c4a6e 100%);
+  --home-category-6: linear-gradient(135deg, #7dd3fc 0%, #164e63 100%);
+  /* Ocean phone surfaces: teal equivalents of the mobile palette above. */
+  --mobile-home-bg: linear-gradient(180deg, #041414 0%, #0a2f2d 42%, #052321 72%, #041414 100%);
+  --mobile-surface: #052421;
+  --mobile-surface-border: rgba(153, 246, 228, 0.16);
+  --mobile-mix-bg: linear-gradient(158deg, rgba(6, 47, 45, 0.9) 0%, rgba(3, 22, 22, 0.94) 100%);
+  --mobile-nav-bg: linear-gradient(180deg, rgba(9, 56, 53, 0.92) 0%, rgba(3, 20, 20, 0.98) 100%);
+  --mobile-nav-border: rgba(34, 211, 238, 0.24);
+  --mobile-mini-bg: linear-gradient(180deg, rgba(9, 52, 49, 0.93) 0%, rgba(4, 24, 23, 0.96) 100%);
+  --mobile-mini-border: rgba(153, 246, 228, 0.16);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(34, 211, 238, 0.55) 0%, rgba(14, 165, 233, 0.3) 46%, rgba(3, 20, 20, 0.34) 100%);
+  --color-white: #f2fbfa;
+  --color-black: #03100f;
+  --color-neutral-950: #061d1d;
+  --color-neutral-900: #0a2b29;
+  --color-neutral-800: #0f3e39;
+  --color-neutral-700: #17564e;
+  --color-neutral-600: #247468;
+  --color-neutral-500: #4b9c8f;
+  --color-neutral-400: #8fc9bd;
+  --color-neutral-300: #bce4dc;
+  --color-neutral-200: #d9f1ec;
+  --color-neutral-100: #edf9f6;
+  --color-neutral-50: #f7fdfb;
+  --color-emerald-200: #c9fff6;
+  --color-emerald-300: #9ff5e8;
+  --color-emerald-400: #7ceedd;
+  --color-emerald-500: #62e6d3;
+  --color-emerald-600: #32c5b4;
+  --color-emerald-700: #1c9c8e;
+  --color-fuchsia-600: #22d3ee;
+  --color-blue-600: #0891b2;
+  color-scheme: dark;
+}
+
+[data-theme="graphite"] {
+  /* Graphite Ivory â€” muted greige + warm charcoal + restrained sage */
+  --background: #d8d4cb;
+  --foreground: #2a2723;
+  --shubhu-green: #7c8f82;
+  --theme-accent: #7c8f82;
+  --theme-accent-strong: #687d70;
+  --theme-accent-contrast: #1b201c;
+  --theme-slider-track: rgba(42, 39, 35, 0.2);
+  --player-surface-rgb: 217, 212, 202;
+  --carousel-glow: rgba(124, 143, 130, 0.32);
+  --carousel-base: rgba(42, 38, 33, 0.96);
+  --carousel-veil-top: rgba(8, 10, 16, 0.82);
+  --carousel-veil-mid: rgba(8, 10, 16, 0.52);
+  --carousel-veil-bottom: rgba(8, 10, 16, 0.9);
+  --color-white: #2a2723;
+  --color-black: #1e1b18;
+  --color-neutral-950: #e1ddd4;
+  --color-neutral-900: #d1ccc2;
+  --color-neutral-800: #c4bfb4;
+  --color-neutral-700: #b5afa3;
+  --color-neutral-600: #9c958a;
+  --color-neutral-500: #7b766d;
+  --color-neutral-400: #67635b;
+  --color-neutral-300: #55514a;
+  --color-neutral-200: #443f39;
+  --color-neutral-100: #332f2a;
+  --color-neutral-50: #2a2723;
+  --color-emerald-200: #56685c;
+  --color-emerald-300: #5d6f62;
+  --color-emerald-400: #687d70;
+  --color-emerald-500: #7c8f82;
+  --color-emerald-600: #687d70;
+  --color-emerald-700: #56685c;
+  --color-fuchsia-600: #77897c;
+  --color-blue-600: #939f96;
+  --theme-accent-rgb: 124, 143, 130;
+  /* Mobile full-screen player â€” dark ink on light ivory surfaces. */
+  --mp-ink-rgb: 42, 39, 35;
+  --mp-shadow-rgb: 42, 39, 35;
+  --mp-surface: #d1ccc2;
+  --mp-surface-strong: rgba(196, 191, 180, 0.95);
+  --mp-sheet-bg: linear-gradient(180deg, rgba(225, 221, 212, 0.97), rgba(211, 206, 194, 0.99));
+  --mp-veil-bg: linear-gradient(180deg, rgba(216, 212, 203, 0.58) 0%, rgba(210, 206, 196, 0.84) 46%, rgba(200, 196, 186, 0.97) 100%);
+  --mp-accent-text: #56685c;
+  --mp-accent-soft: #7c8f82;
+  --mp-accent-pale: #2a2723;
+  --mp-accent-muted: #67635b;
+  --mp-accent-deep: #687d70;
+  --mp-positive: #2f7d5b;
+  --mp-negative-rgb: 160, 42, 70;
+  --mp-like-rgb: 190, 45, 90;
+  --theme-glow-rgb: 124, 143, 130;
+  --theme-secondary-rgb: 103, 121, 109;
+  --theme-edge-rgb: 124, 143, 130;
+  /* Graphite Ivory â€” light greige surfaces with restrained sage accents. */
+  --theme-card: rgba(225, 221, 212, 0.82);
+  --theme-card-strong: rgba(217, 212, 202, 0.94);
+  --theme-card-border: rgba(124, 143, 130, 0.4);
+  --theme-border: rgba(42, 39, 35, 0.16);
+  --theme-lavender: #67635b;
+  --theme-lavender-rgb: 103, 99, 91;
+  --theme-icon: #7c8f82;
+  --theme-icon-rgb: 124, 143, 130;
+  --theme-art-placeholder: #d1ccc2;
+  --theme-menu-bg: #e1ddd4;
+  --theme-header-bg: rgba(225, 221, 212, 0.9);
+  --theme-nav-bg: rgba(216, 212, 203, 0.95);
+  --theme-mini-player-bg: rgba(217, 212, 202, 0.95);
+  --theme-night-sky: linear-gradient(180deg, #c4bfb4 0%, #b5afa3 40%, #9c958a 68%, #d8d4cb 100%);
+  --theme-skyline-far: #9c958a;
+  --theme-skyline-near: #7b766d;
+  --theme-night-fade: #d8d4cb;
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(124, 143, 130, 0.26) 0%, rgba(124, 143, 130, 0.08) 48%, transparent 78%);
+  --theme-eq-bar: linear-gradient(180deg, #c4cbbd 0%, #7c8f82 55%, #56685c 100%);
+  --theme-moon-glow: radial-gradient(closest-side, rgba(124, 143, 130, 0.4), rgba(103, 121, 109, 0.2) 55%, transparent 78%);
+  --theme-moon-core: radial-gradient(circle at 35% 32%, #f0ebe3 0%, #d7d0c5 45%, #7c8f82 100%);
+  --theme-speed-fill: radial-gradient(circle at 32% 28%, #b9c0b2 0%, #939f96 55%, #6f7d72 100%);
+  --theme-speed-glow: radial-gradient(closest-side, transparent 68%, rgba(124, 143, 130, 0.4) 84%, transparent 100%);
+  --mix-gradient-1: linear-gradient(135deg, #b5afa3 0%, #7b766d 100%);
+  --mix-gradient-2: linear-gradient(135deg, #9c958a 0%, #67635b 100%);
+  --mix-gradient-3: linear-gradient(135deg, #7c8f82 0%, #56685c 100%);
+  --mix-gradient-4: linear-gradient(135deg, #d7d0c5 0%, #7c8f82 100%);
+  --mix-gradient-5: linear-gradient(135deg, #c3bbb0 0%, #7b766d 100%);
+  --mix-gradient-6: linear-gradient(135deg, #a79f95 0%, #5a524a 100%);
+  --mix-gradient-7: linear-gradient(135deg, #939f96 0%, #48413a 100%);
+  --placeholder-gradient-1: linear-gradient(135deg, #b5afa3 0%, #7b766d 100%);
+  --placeholder-gradient-2: linear-gradient(135deg, #9c958a 0%, #67635b 100%);
+  --placeholder-gradient-3: linear-gradient(135deg, #7c8f82 0%, #56685c 100%);
+  --placeholder-gradient-4: linear-gradient(135deg, #c3bbb0 0%, #7b766d 100%);
+  --home-mood-1: linear-gradient(135deg, #c3bbb0 0%, #7b766d 100%);
+  --home-mood-2: linear-gradient(135deg, #d7d0c5 0%, #9c958a 100%);
+  --home-mood-3: linear-gradient(135deg, #b5afa3 0%, #67635b 100%);
+  --home-mood-4: linear-gradient(135deg, #7c8f82 0%, #56685c 100%);
+  --home-mood-5: linear-gradient(135deg, #939f96 0%, #48413a 100%);
+  --home-mood-6: linear-gradient(135deg, #a79f95 0%, #5a524a 100%);
+  --home-mood-7: linear-gradient(135deg, #e5dfd6 0%, #939f96 100%);
+  --home-mood-8: linear-gradient(135deg, #c4cbbd 0%, #7c8f82 100%);
+  --home-category-1: linear-gradient(135deg, #d7d0c5 0%, #7c8f82 100%);
+  --home-category-2: linear-gradient(135deg, #c3bbb0 0%, #7b766d 100%);
+  --home-category-3: linear-gradient(135deg, #e5dfd6 0%, #939f96 100%);
+  --home-category-4: linear-gradient(135deg, #b9c0b2 0%, #56685c 100%);
+  --home-category-5: linear-gradient(135deg, #a79f95 0%, #5a524a 100%);
+  --home-category-6: linear-gradient(135deg, #9c958a 0%, #48413a 100%);
+  /* Graphite phone surfaces: the light greige look follows the user here.
+     Artwork still gets a dark scrim so cover copy stays legible. */
+  --mobile-home-bg: linear-gradient(180deg, #e5dfd6 0%, #d8d4cb 42%, #cbc6bb 72%, #e5dfd6 100%);
+  --mobile-surface: #e1ddd4;
+  --mobile-surface-border: rgba(42, 39, 35, 0.14);
+  --mobile-mix-bg: linear-gradient(158deg, rgba(225, 221, 212, 0.94) 0%, rgba(211, 206, 194, 0.96) 100%);
+  --mobile-nav-bg: linear-gradient(180deg, rgba(238, 233, 224, 0.94) 0%, rgba(216, 212, 203, 0.98) 100%);
+  --mobile-nav-border: rgba(124, 143, 130, 0.32);
+  --mobile-mini-bg: linear-gradient(180deg, rgba(238, 233, 224, 0.95) 0%, rgba(217, 212, 202, 0.97) 100%);
+  --mobile-mini-border: rgba(124, 143, 130, 0.28);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(124, 143, 130, 0.5) 0%, rgba(103, 121, 109, 0.28) 46%, rgba(42, 39, 35, 0.36) 100%);
+  color-scheme: light;
+}
+
+[data-theme="og"] {
+  /* OG — classic black surfaces with a red pulse. The phone Home gets the
+     classic layout (OG home screen) while every other surface follows the
+     black/white/red palette from these tokens. */
+  --background: #000000;
+  --foreground: #ffffff;
+  --shubhu-green: #ff2d46;
+  --theme-accent: #ff2d46;
+  --theme-accent-strong: #ff6470;
+  --theme-accent-contrast: #ffffff;
+  --theme-accent-rgb: 255, 45, 70;
+  --mp-ink-rgb: 255, 255, 255;
+  --mp-shadow-rgb: 0, 0, 0;
+  --mp-surface: #141414;
+  --mp-surface-strong: rgba(22, 22, 22, 0.96);
+  --mp-sheet-bg: linear-gradient(180deg, rgba(30, 30, 30, 0.97), rgba(8, 8, 8, 0.99));
+  --mp-veil-bg: linear-gradient(180deg, rgba(0, 0, 0, 0.58) 0%, rgba(0, 0, 0, 0.84) 46%, rgba(0, 0, 0, 0.97) 100%);
+  --mp-accent-text: #ff6470;
+  --mp-accent-soft: #ff9aa3;
+  --mp-accent-pale: #ffffff;
+  --mp-accent-muted: #a3a3a3;
+  --mp-accent-deep: #e11d48;
+  --mp-positive: #14e88d;
+  --mp-negative-rgb: 255, 155, 155;
+  --mp-like-rgb: 255, 45, 70;
+  --theme-glow-rgb: 255, 45, 70;
+  --theme-secondary-rgb: 185, 28, 48;
+  --theme-edge-rgb: 255, 255, 255;
+  --theme-slider-track: rgba(255, 255, 255, 0.2);
+  --player-surface-rgb: 12, 12, 12;
+  --carousel-glow: rgba(255, 45, 70, 0.3);
+  --carousel-base: rgba(10, 10, 10, 0.96);
+  --carousel-veil-top: rgba(0, 0, 0, 0.82);
+  --carousel-veil-mid: rgba(0, 0, 0, 0.52);
+  --carousel-veil-bottom: rgba(0, 0, 0, 0.9);
+  --theme-atmosphere: linear-gradient(180deg, #000000 0%, #000000 100%);
+  --theme-card: rgba(20, 20, 20, 0.86);
+  --theme-card-strong: rgba(18, 18, 18, 0.96);
+  --theme-card-border: rgba(255, 255, 255, 0.1);
+  --theme-border: rgba(255, 255, 255, 0.12);
+  --theme-lavender: #b3b3b3;
+  --theme-lavender-rgb: 179, 179, 179;
+  --theme-icon: #ff2d46;
+  --theme-icon-rgb: 255, 45, 70;
+  --theme-art-placeholder: #141414;
+  --theme-menu-bg: #1c1c1c;
+  --theme-header-bg: rgba(0, 0, 0, 0.88);
+  --theme-nav-bg: rgba(20, 20, 20, 0.96);
+  --theme-mini-player-bg: rgba(20, 20, 20, 0.96);
+  --theme-night-sky: linear-gradient(180deg, #0a0a0a 0%, #050505 40%, #000000 100%);
+  --theme-skyline-far: #161616;
+  --theme-skyline-near: #050505;
+  --theme-night-fade: #000000;
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(255, 45, 70, 0.22) 0%, rgba(255, 45, 70, 0.07) 48%, transparent 78%);
+  --theme-eq-bar: linear-gradient(180deg, #ffffff 0%, #ff6470 55%, #ff2d46 100%);
+  --theme-moon-glow: radial-gradient(closest-side, rgba(255, 45, 70, 0.4), rgba(225, 29, 72, 0.2) 55%, transparent 78%);
+  --theme-moon-core: radial-gradient(circle at 35% 32%, #ffffff 0%, #ffb3bb 45%, #ff2d46 100%);
+  --theme-speed-fill: radial-gradient(circle at 32% 28%, #3a1f24 0%, #231114 55%, #120708 100%);
+  --theme-speed-glow: radial-gradient(closest-side, transparent 68%, rgba(255, 45, 70, 0.4) 84%, transparent 100%);
+  --mix-gradient-1: linear-gradient(135deg, #2a1216 0%, #180a0d 50%, #080404 100%);
+  --mix-gradient-2: linear-gradient(135deg, #3a151b 0%, #1e0c10 50%, #080404 100%);
+  --mix-gradient-3: linear-gradient(135deg, #24161a 0%, #140b0d 50%, #060404 100%);
+  --mix-gradient-4: linear-gradient(135deg, #ff2d46 0%, #7a1220 50%, #150608 100%);
+  --mix-gradient-5: linear-gradient(135deg, #3b1a20 0%, #1a0d10 50%, #070404 100%);
+  --mix-gradient-6: linear-gradient(135deg, #1f1f1f 0%, #111111 50%, #050505 100%);
+  --mix-gradient-7: linear-gradient(135deg, #2b0f14 0%, #140709 50%, #050303 100%);
+  --placeholder-gradient-1: linear-gradient(135deg, #2a1216 0%, #080404 100%);
+  --placeholder-gradient-2: linear-gradient(135deg, #3a151b 0%, #080404 100%);
+  --placeholder-gradient-3: linear-gradient(135deg, #1f1f1f 0%, #050505 100%);
+  --placeholder-gradient-4: linear-gradient(135deg, #ff2d46 0%, #150608 100%);
+  --home-mood-1: linear-gradient(135deg, #3a151b 0%, #080404 100%);
+  --home-mood-2: linear-gradient(135deg, #2a1216 0%, #0b0506 100%);
+  --home-mood-3: linear-gradient(135deg, #ff2d46 0%, #3a0a12 100%);
+  --home-mood-4: linear-gradient(135deg, #1f1f1f 0%, #050505 100%);
+  --home-mood-5: linear-gradient(135deg, #2b0f14 0%, #0a0405 100%);
+  --home-mood-6: linear-gradient(135deg, #3a1a1f 0%, #0a0506 100%);
+  --home-mood-7: linear-gradient(135deg, #5a1a24 0%, #120608 100%);
+  --home-mood-8: linear-gradient(135deg, #222222 0%, #060606 100%);
+  --home-category-1: linear-gradient(135deg, #ff2d46 0%, #2a0509 100%);
+  --home-category-2: linear-gradient(135deg, #3a151b 0%, #0b0506 100%);
+  --home-category-3: linear-gradient(135deg, #2b2b2b 0%, #0b0b0b 100%);
+  --home-category-4: linear-gradient(135deg, #2a1216 0%, #080404 100%);
+  --home-category-5: linear-gradient(135deg, #ff6470 0%, #2b0f14 100%);
+  --home-category-6: linear-gradient(135deg, #1f1f1f 0%, #050505 100%);
+  /* OG phone surfaces: flat black ground with charcoal cards. */
+  --mobile-home-bg: #000000;
+  --mobile-surface: #141414;
+  --mobile-surface-border: rgba(255, 255, 255, 0.1);
+  --mobile-mix-bg: #141414;
+  --mobile-nav-bg: rgba(24, 24, 24, 0.96);
+  --mobile-nav-border: rgba(255, 255, 255, 0.08);
+  --mobile-mini-bg: rgba(24, 24, 24, 0.96);
+  --mobile-mini-border: rgba(255, 255, 255, 0.08);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(255, 45, 70, 0.42) 0%, rgba(120, 20, 34, 0.22) 46%, rgba(0, 0, 0, 0.36) 100%);
+  --mobile-feature-title: #ffffff;
+  --mobile-feature-subtitle: rgba(255, 255, 255, 0.72);
+  --color-white: #ffffff;
+  --color-black: #000000;
+  --color-neutral-950: #0b0b0b;
+  --color-neutral-900: #141414;
+  --color-neutral-800: #1f1f1f;
+  --color-neutral-700: #2c2c2c;
+  --color-neutral-600: #5a5a5a;
+  --color-neutral-500: #7d7d7d;
+  --color-neutral-400: #a3a3a3;
+  --color-neutral-300: #c7c7c7;
+  --color-neutral-200: #e0e0e0;
+  --color-neutral-100: #f2f2f2;
+  --color-neutral-50: #fafafa;
+  --color-emerald-200: #ffd4d9;
+  --color-emerald-300: #ffa6af;
+  --color-emerald-400: #ff6b78;
+  --color-emerald-500: #ff2d46;
+  --color-emerald-600: #e11d3a;
+  --color-emerald-700: #b3122b;
+  --color-fuchsia-600: #ff2d46;
+  --color-blue-600: #ff4d5e;
+  color-scheme: dark;
+}
+
+/* ── OG accent palettes ───────────────────────────────────────────────────
+   The OG theme ships five accent choices (Red, Black, Ocean, Aurora, Dynamic).
+   Only the accent-family tokens change here; every dark surface stays the OG
+   black/charcoal, so the whole app recolours from one data attribute. Black is
+   the default. Dynamic maps the tokens to CSS variables sampled from the
+   playing artwork (neutral fallback when the cover is greyscale/offline). */
+
+[data-theme="og"][data-og-accent="black"] {
+  --shubhu-green: #f5f5f5;
+  --theme-accent: #f5f5f5;
+  --theme-accent-strong: #ffffff;
+  --theme-accent-contrast: #050505;
+  --theme-accent-rgb: 245, 245, 245;
+  --mp-accent-text: #f5f5f5;
+  --mp-accent-soft: #e5e5e5;
+  --mp-accent-deep: #b3b3b3;
+  --mp-like-rgb: 245, 245, 245;
+  --theme-glow-rgb: 190, 190, 190;
+  --theme-secondary-rgb: 120, 120, 120;
+  --carousel-glow: rgba(255, 255, 255, 0.16);
+  --theme-icon: #f5f5f5;
+  --theme-icon-rgb: 245, 245, 245;
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 48%, transparent 78%);
+  --theme-eq-bar: linear-gradient(180deg, #ffffff 0%, #d4d4d4 55%, #8a8a8a 100%);
+  --theme-moon-glow: radial-gradient(closest-side, rgba(255, 255, 255, 0.32), rgba(160, 160, 160, 0.18) 55%, transparent 78%);
+  --theme-moon-core: radial-gradient(circle at 35% 32%, #ffffff 0%, #d4d4d4 45%, #737373 100%);
+  --theme-speed-glow: radial-gradient(closest-side, transparent 68%, rgba(255, 255, 255, 0.3) 84%, transparent 100%);
+  --mix-gradient-4: linear-gradient(135deg, #f5f5f5 0%, #737373 50%, #1a1a1a 100%);
+  --placeholder-gradient-4: linear-gradient(135deg, #f5f5f5 0%, #1f1f1f 100%);
+  --home-mood-3: linear-gradient(135deg, #f5f5f5 0%, #3a3a3a 100%);
+  --home-category-1: linear-gradient(135deg, #f5f5f5 0%, #2a2a2a 100%);
+  --home-category-5: linear-gradient(135deg, #d4d4d4 0%, #2b2b2b 100%);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(255, 255, 255, 0.22) 0%, rgba(120, 120, 120, 0.18) 46%, rgba(0, 0, 0, 0.42) 100%);
+  --color-emerald-200: #ffffff;
+  --color-emerald-300: #ececec;
+  --color-emerald-400: #dedede;
+  --color-emerald-500: #f5f5f5;
+  --color-emerald-600: #d4d4d4;
+  --color-emerald-700: #a3a3a3;
+  --color-fuchsia-600: #f5f5f5;
+  --color-blue-600: #d4d4d4;
+}
+
+[data-theme="og"][data-og-accent="ocean"] {
+  --shubhu-green: #62e6d3;
+  --theme-accent: #62e6d3;
+  --theme-accent-strong: #9ff5e8;
+  --theme-accent-contrast: #031a18;
+  --theme-accent-rgb: 98, 230, 211;
+  --mp-accent-text: #62e6d3;
+  --mp-accent-soft: #9ff5e8;
+  --mp-accent-deep: #22d3ee;
+  --mp-like-rgb: 98, 230, 211;
+  --theme-glow-rgb: 34, 211, 238;
+  --theme-secondary-rgb: 14, 165, 233;
+  --carousel-glow: rgba(20, 184, 166, 0.32);
+  --theme-icon: #22d3ee;
+  --theme-icon-rgb: 34, 211, 238;
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(34, 211, 238, 0.22) 0%, rgba(34, 211, 238, 0.07) 48%, transparent 78%);
+  --theme-eq-bar: linear-gradient(180deg, #c9fff6 0%, #22d3ee 55%, #0e7490 100%);
+  --theme-moon-glow: radial-gradient(closest-side, rgba(34, 211, 238, 0.38), rgba(14, 165, 233, 0.18) 55%, transparent 78%);
+  --theme-moon-core: radial-gradient(circle at 35% 32%, #f0fffd 0%, #9ff5e8 45%, #22d3ee 100%);
+  --theme-speed-glow: radial-gradient(closest-side, transparent 68%, rgba(34, 211, 238, 0.36) 84%, transparent 100%);
+  --mix-gradient-4: linear-gradient(135deg, #22d3ee 0%, #0891b2 50%, #164e63 100%);
+  --placeholder-gradient-4: linear-gradient(135deg, #2dd4bf 0%, #134e4a 100%);
+  --home-mood-3: linear-gradient(135deg, #14b8a6 0%, #115e59 100%);
+  --home-category-1: linear-gradient(135deg, #22d3ee 0%, #164e63 100%);
+  --home-category-5: linear-gradient(135deg, #38bdf8 0%, #0c4a6e 100%);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(34, 211, 238, 0.42) 0%, rgba(14, 165, 233, 0.22) 46%, rgba(3, 20, 20, 0.36) 100%);
+  --color-emerald-200: #c9fff6;
+  --color-emerald-300: #9ff5e8;
+  --color-emerald-400: #7ceedd;
+  --color-emerald-500: #62e6d3;
+  --color-emerald-600: #32c5b4;
+  --color-emerald-700: #1c9c8e;
+  --color-fuchsia-600: #22d3ee;
+  --color-blue-600: #0891b2;
+}
+
+[data-theme="og"][data-og-accent="aurora"] {
+  --shubhu-green: #c9b0ff;
+  --theme-accent: #c9b0ff;
+  --theme-accent-strong: #e2d3ff;
+  --theme-accent-contrast: #180f27;
+  --theme-accent-rgb: 201, 176, 255;
+  --mp-accent-text: #c9b0ff;
+  --mp-accent-soft: #e2d3ff;
+  --mp-accent-deep: #b79aff;
+  --mp-like-rgb: 201, 176, 255;
+  --theme-glow-rgb: 168, 85, 247;
+  --theme-secondary-rgb: 124, 58, 237;
+  --carousel-glow: rgba(139, 92, 246, 0.34);
+  --theme-icon: #a855f7;
+  --theme-icon-rgb: 168, 85, 247;
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(168, 85, 247, 0.24) 0%, rgba(168, 85, 247, 0.08) 48%, transparent 78%);
+  --theme-eq-bar: linear-gradient(180deg, #f4ecff 0%, #c4b5fd 55%, #7c3aed 100%);
+  --theme-moon-glow: radial-gradient(closest-side, rgba(168, 85, 247, 0.42), rgba(124, 58, 237, 0.2) 55%, transparent 78%);
+  --theme-moon-core: radial-gradient(circle at 35% 32%, #f5f0ff 0%, #d8c7fb 45%, #a855f7 100%);
+  --theme-speed-glow: radial-gradient(closest-side, transparent 68%, rgba(168, 85, 247, 0.38) 84%, transparent 100%);
+  --mix-gradient-4: linear-gradient(135deg, #a855f7 0%, #6d28d9 50%, #241040 100%);
+  --placeholder-gradient-4: linear-gradient(135deg, #8b5cf6 0%, #1b0f33 100%);
+  --home-mood-3: linear-gradient(135deg, #7e22ce 0%, #3b0764 100%);
+  --home-category-1: linear-gradient(135deg, #9333ea 0%, #1e1b4b 100%);
+  --home-category-5: linear-gradient(135deg, #8b5cf6 0%, #2e1065 100%);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(168, 85, 247, 0.42) 0%, rgba(124, 58, 237, 0.22) 46%, rgba(10, 6, 20, 0.36) 100%);
+  --color-emerald-200: #eadcfd;
+  --color-emerald-300: #d9c5fc;
+  --color-emerald-400: #cdb5fb;
+  --color-emerald-500: #c9b0ff;
+  --color-emerald-600: #a988f0;
+  --color-emerald-700: #8767cf;
+  --color-fuchsia-600: #8b5cf6;
+  --color-blue-600: #6d5bd0;
+}
+
+[data-theme="og"][data-og-accent="dynamic"] {
+  --shubhu-green: var(--og-dyn-accent, #f5f5f5);
+  --theme-accent: var(--og-dyn-accent, #f5f5f5);
+  --theme-accent-strong: var(--og-dyn-strong, #ffffff);
+  --theme-accent-contrast: var(--og-dyn-contrast, #050505);
+  --theme-accent-rgb: var(--og-dyn-rgb, 245, 245, 245);
+  --mp-accent-text: var(--og-dyn-accent, #f5f5f5);
+  --mp-accent-soft: var(--og-dyn-soft, #e5e5e5);
+  --mp-accent-deep: var(--og-dyn-deep, #a3a3a3);
+  --mp-like-rgb: var(--og-dyn-rgb, 245, 245, 245);
+  --theme-glow-rgb: var(--og-dyn-glow-rgb, 190, 190, 190);
+  --theme-secondary-rgb: var(--og-dyn-secondary-rgb, 120, 120, 120);
+  --carousel-glow: rgba(var(--og-dyn-rgb, 245, 245, 245), 0.28);
+  --theme-icon: var(--og-dyn-accent, #f5f5f5);
+  --theme-icon-rgb: var(--og-dyn-rgb, 245, 245, 245);
+  --theme-eq-glow: radial-gradient(ellipse 62% 72% at 50% 64%, rgba(var(--og-dyn-rgb, 245, 245, 245), 0.2) 0%, rgba(var(--og-dyn-rgb, 245, 245, 245), 0.06) 48%, transparent 78%);
+  --theme-eq-bar: linear-gradient(180deg, #ffffff 0%, var(--og-dyn-accent, #d4d4d4) 55%, var(--og-dyn-deep, #737373) 100%);
+  --theme-moon-glow: radial-gradient(closest-side, rgba(var(--og-dyn-rgb, 245, 245, 245), 0.36), rgba(var(--og-dyn-rgb, 245, 245, 245), 0.16) 55%, transparent 78%);
+  --theme-moon-core: radial-gradient(circle at 35% 32%, #ffffff 0%, var(--og-dyn-soft, #d4d4d4) 45%, var(--og-dyn-accent, #737373) 100%);
+  --theme-speed-glow: radial-gradient(closest-side, transparent 68%, rgba(var(--og-dyn-rgb, 245, 245, 245), 0.34) 84%, transparent 100%);
+  --mix-gradient-4: linear-gradient(135deg, var(--og-dyn-accent, #f5f5f5) 0%, #333333 50%, #111111 100%);
+  --placeholder-gradient-4: linear-gradient(135deg, var(--og-dyn-accent, #f5f5f5) 0%, #1a1a1a 100%);
+  --home-mood-3: linear-gradient(135deg, var(--og-dyn-accent, #f5f5f5) 0%, #1f1f1f 100%);
+  --home-category-1: linear-gradient(135deg, var(--og-dyn-accent, #f5f5f5) 0%, #1a1a1a 100%);
+  --home-category-5: linear-gradient(135deg, var(--og-dyn-strong, #ffffff) 0%, #1f1f1f 100%);
+  --mobile-feature-grade: linear-gradient(152deg, rgba(var(--og-dyn-rgb, 245, 245, 245), 0.34) 0%, rgba(var(--og-dyn-rgb, 245, 245, 245), 0.14) 46%, rgba(0, 0, 0, 0.4) 100%);
+  --color-emerald-200: var(--og-dyn-soft, #ffffff);
+  --color-emerald-300: var(--og-dyn-soft, #ededed);
+  --color-emerald-400: var(--og-dyn-soft, #dedede);
+  --color-emerald-500: var(--og-dyn-accent, #f5f5f5);
+  --color-emerald-600: var(--og-dyn-accent, #d4d4d4);
+  --color-emerald-700: var(--og-dyn-deep, #a3a3a3);
+  --color-fuchsia-600: var(--og-dyn-accent, #f5f5f5);
+  --color-blue-600: var(--og-dyn-deep, #d4d4d4);
+}
+
+/* Graphite Ivory keeps the left sidebar dark so the theme stays balanced. */
+[data-theme="graphite"] [data-theme-region="sidebar"] {
+  --color-white: #e5dfd6;
+  --color-black: #12100d;
+  --color-neutral-950: #2a2622;
+  --color-neutral-900: #322d28;
+  --color-neutral-800: #3c3630;
+  --color-neutral-700: #48413a;
+  --color-neutral-600: #5a524a;
+  --color-neutral-500: #787068;
+  --color-neutral-400: #a79f95;
+  --color-neutral-300: #c3bbb0;
+  --color-neutral-200: #d7d0c5;
+  --color-neutral-100: #e5dfd6;
+  --color-neutral-50: #f0ebe3;
+  --color-emerald-200: #d9e3da;
+  --color-emerald-300: #c1d0c4;
+  --color-emerald-400: #a2b5a7;
+  --color-emerald-500: #7c8f82;
+  --color-emerald-600: #687d70;
+  --color-emerald-700: #56685c;
+  color-scheme: dark;
+}
+
+/* Hero banners / media overlays keep light text on dark artwork in every theme. */
+[data-theme="graphite"] .theme-dark-surface {
+  --color-white: #f0ebe3;
+  --color-black: #12100d;
+  --color-neutral-950: #1e1b18;
+  --color-neutral-900: #26221e;
+  --color-neutral-800: #322d27;
+  --color-neutral-700: #403a34;
+  --color-neutral-600: #534c44;
+  --color-neutral-500: #6f675d;
+  --color-neutral-400: #9e9589;
+  --color-neutral-300: #c0b7aa;
+  --color-neutral-200: #d6cec2;
+  --color-neutral-100: #e5dfd6;
+  --color-neutral-50: #f0ebe3;
+  --color-emerald-200: #d9e3da;
+  --color-emerald-300: #c1d0c4;
+  --color-emerald-400: #a2b5a7;
+  --color-emerald-500: #7c8f82;
+  --color-emerald-600: #687d70;
+  --color-emerald-700: #56685c;
+  color-scheme: dark;
+}
+
+/* Keep row separators visible on the soft light Graphite Ivory surfaces. */
+[data-theme="graphite"] :where(.divide-neutral-900, .divide-neutral-800) > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--color-neutral-700);
+}
+
+/* The full-screen lyrics / Now Playing overlays deliberately stay on the
+   original dark palette and are not affected by the theme switcher. */
+[data-theme-region="legacy-dark"] {
+  --background: #08090a;
+  --background-rgb: 8, 9, 10;
+  --foreground: #f4f4f5;
+  --shubhu-green: #10b981;
+  --theme-accent: #10b981;
+  --theme-accent-strong: #34d399;
+  --theme-accent-contrast: #08090a;
+  --theme-slider-track: rgba(255, 255, 255, 0.25);
+  --color-white: #ffffff;
+  --color-white-rgb: 255, 255, 255;
+  --color-black: #000000;
+  --color-black-rgb: 0, 0, 0;
+  --color-neutral-950: #0a0a0a;
+  --color-neutral-900: #171717;
+  --color-neutral-800: #262626;
+  --color-neutral-700: #404040;
+  --color-neutral-600: #525252;
+  --color-neutral-500: #737373;
+  --color-neutral-400: #a3a3a3;
+  --color-neutral-300: #d4d4d4;
+  --color-neutral-200: #e5e5e5;
+  --color-neutral-100: #f5f5f5;
+  --color-neutral-50: #fafafa;
+  --color-emerald-200: #a7f3d0;
+  --color-emerald-300: #6ee7b7;
+  --color-emerald-400: #34d399;
+  --color-emerald-400-rgb: 52, 211, 153;
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #059669;
+  --color-emerald-700: #047857;
+  color-scheme: dark;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --player-height: 100px;
+  }
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Display font class: geometric Outfit for greetings, shelf titles and page titles. */
+.font-display {
+  font-family: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* Subtle backdrop radial glow */
+.shubhu-radial-bg {
+  background:
+    radial-gradient(
+      circle at 50% 10%,
+      color-mix(in oklab, var(--theme-accent) 9%, transparent) 0%,
+      transparent 70%
+    ),
+    var(--background);
+}
+
+/* One layout line that the shell and the checker can both read. The app's own
+   columns (sidebar, content, right panel) set the available width; this class
+   only marks the shared content edge without changing that layout. */
+.wrap {
+  width: 100%;
+  margin-inline: auto;
+}
+
+/* Scroll views must clear the fixed phone chrome, including the home bar.
+   Desktop keeps the original player-only reserve. */
+.app-scroll-pad {
+  padding-bottom: calc(var(--player-height) + 24px);
+}
+
+@media (max-width: 639px) {
+  .app-scroll-pad {
+    padding-bottom: calc(var(--mobile-chrome-height) + 22px);
+  }
+}
+
+/* â”€â”€ Shared themed surfaces â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+   Components use these classes instead of local hex values so switching
+   data-theme repaints every surface from the same palette. */
+.shubhu-card-surface {
+  background-color: var(--theme-card);
+  border-color: var(--theme-card-border);
+}
+
+.shubhu-art-placeholder {
+  background-color: var(--theme-art-placeholder);
+  border-color: var(--theme-border);
+}
+
+.shubhu-menu-surface {
+  background-color: var(--theme-menu-bg);
+  border-color: var(--theme-border);
+  color: var(--color-white);
+}
+
+.shubhu-bottom-nav {
+  background-color: var(--theme-nav-bg);
+  border-color: var(--theme-border);
+}
+
+/* The legacy bar is shorter than the floating glow pill, so scope the reserved
+   chrome height to keep the mini player and page padding sitting above it.
+   Only applies while the Old Home layout is selected. */
+@media (max-width: 639px) {
+  html[data-home-mode="old"] {
+    --mobile-bottom-nav-height: 80px;
+  }
+}
+
+.shubhu-mini-player {
+  background-color: var(--theme-mini-player-bg);
+  border-color: var(--theme-card-border);
+}
+
+/* â”€â”€ Phone Home (portrait) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+   The phone screen has its own deep lilac ground, a centred cover carousel
+   and the floating glow nav. Desktop never reads these rules. */
+.shubhu-mobile-home {
+  min-height: 100%;
+  background: var(--mobile-home-bg);
+}
+
+/* The new phone Home paints its own themed gradient. Extend that surface over
+   the scroll padding and cancel it with a negative margin, so the very bottom
+   of the scroll is one continuous surface instead of a colour seam plus an
+   empty strip under the last shelf. */
+@media (max-width: 639px) {
+  .shubhu-mobile-home-tail {
+    margin-bottom: calc(-1 * (var(--mobile-chrome-height) + 22px));
+    padding-bottom: calc(var(--mobile-chrome-height) + 22px);
+  }
+}
+
+.shubhu-feature-scroller {
+  padding-left: calc(50% - 32vw);
+  padding-right: calc(50% - 32vw);
+  scroll-padding-inline: calc(50% - 32vw);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.shubhu-feature-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.shubhu-feature-card {
+  background: var(--mobile-surface);
+  border: 1px solid var(--mobile-surface-border);
+  transform: scale(0.92);
+  transform-origin: center;
+  /* A quiet resting halo means the active glow eases in instead of appearing
+     as a hard violet blob the moment a card is tapped. */
+  box-shadow:
+    0 12px 30px -18px rgba(var(--theme-glow-rgb), 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition:
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms ease,
+    filter 320ms ease,
+    box-shadow 380ms ease;
+}
+.shubhu-feature-card[aria-current="true"] {
+  transform: scale(1.035);
+  border-color: rgba(var(--theme-accent-rgb), 0.38);
+  box-shadow:
+    0 20px 44px -20px rgba(var(--theme-glow-rgb), 0.52),
+    0 0 0 1px rgba(var(--theme-accent-rgb), 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.shubhu-mix-card {
+  background: var(--mobile-mix-bg);
+  border: 1px solid var(--mobile-surface-border);
+  box-shadow:
+    0 16px 34px -22px rgba(var(--mp-shadow-rgb), 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+/* Phone navigation: a floating glass pill whose highlight slides behind the
+   active tab. The shared chrome height variable above keeps the mini player
+   and page padding in sync with this bar. */
+.shubhu-glow-dock {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  height: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  pointer-events: none;
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.shubhu-glow-navbar {
+  pointer-events: auto;
+  position: relative;
+  width: min(390px, calc(100vw - 28px));
+  height: 72px;
+  border-radius: 28px;
+  background: var(--mobile-nav-bg);
+  border: 1px solid var(--mobile-nav-border);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* One third of the pill, translated by whole tab widths. */
+.shubhu-glow-slider {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(100% / 3);
+  height: 100%;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Soft purple aura behind the active tab. */
+.shubhu-glow-slider::before {
+  content: "";
+  position: absolute;
+  inset: 6px 12px;
+  border-radius: 22px;
+  background: radial-gradient(
+    ellipse at 50% 35%,
+    rgba(var(--theme-accent-rgb), 0.22) 0%,
+    rgba(var(--theme-glow-rgb), 0.09) 55%,
+    transparent 100%
+  );
+}
+
+/* Top accent line travels with the pill. */
+.shubhu-glow-slider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 3px;
+  border-radius: 0 0 6px 6px;
+  background: var(--theme-accent-strong);
+  box-shadow:
+    0 0 9px rgba(var(--theme-accent-rgb), 0.65),
+    0 3px 14px rgba(var(--theme-glow-rgb), 0.45);
+}
+
+.shubhu-glow-items {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  height: 100%;
+}
+
+.shubhu-glow-item {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-neutral-400);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    color 0.3s ease,
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-glow-item svg {
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  transition: all 0.35s ease;
+}
+
+.shubhu-glow-item span {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.25px;
+  transition: all 0.3s ease;
+}
+
+.shubhu-glow-item:focus-visible {
+  outline: 2px solid var(--theme-accent-strong);
+  outline-offset: -4px;
+  border-radius: 20px;
+}
+
+.shubhu-glow-item.active {
+  color: var(--color-white);
+  transform: translateY(-2px);
+}
+
+.shubhu-glow-item.active svg {
+  stroke: var(--theme-accent);
+  filter: drop-shadow(0 0 7px rgba(var(--theme-accent-rgb), 0.55));
+}
+
+/* Home stays an outline like the other tabs: the filled, glowing glyph read
+   as a heavy coloured blob when the Home tab was active. */
+.shubhu-glow-item.active[data-index="0"] svg {
+  fill: none;
+  filter: none;
+}
+
+.shubhu-glow-item.active span {
+  color: var(--theme-accent-strong);
+  font-weight: 600;
+  text-shadow: 0 0 8px rgba(var(--theme-accent-rgb), 0.35);
+}
+
+@media (min-width: 640px) {
+  .shubhu-glow-dock {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-glow-slider,
+  .shubhu-glow-item,
+  .shubhu-glow-item svg,
+  .shubhu-glow-item span {
+    transition: none;
+  }
+
+  .shubhu-glow-item.active {
+    transform: none;
+  }
+}
+
+/* Party reactions: one emoji rises and fades, then React removes it. */
+@keyframes shubhu-jam-reaction-rise {
+  0% {
+    transform: translateY(0) scale(0.75);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-128px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.shubhu-jam-reaction {
+  animation: shubhu-jam-reaction-rise 3s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-jam-reaction {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+.shubhu-mobile-mini-dock {
+  bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom) + 6px);
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+/* Song options sheet. It lives in <body>, above the phone chrome, so the
+   mini player and bottom nav can never cover the last action. */
+.shubhu-track-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.66);
+  animation: shubhu-track-sheet-fade 160ms ease-out;
+}
+
+.shubhu-track-sheet {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-height: min(86dvh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 1.25rem 1.25rem 0 0;
+  padding: 0.5rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  background: var(--color-neutral-900, #171717);
+  color: var(--color-neutral-50, #fff);
+  box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.6);
+  animation: shubhu-track-sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-track-sheet-handle {
+  flex: none;
+  width: 40px;
+  height: 4px;
+  margin: 2px auto 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@keyframes shubhu-track-sheet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes shubhu-track-sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-track-sheet-backdrop,
+  .shubhu-track-sheet {
+    animation: none;
+  }
+}
+
+/* While a phone keyboard or a song options sheet is covering the lower
+   viewport, park the fixed chrome at the bottom instead of letting it climb
+   over the input or sit under the sheet. */
+@media (max-width: 639px) {
+  html[data-shubhu-keyboard="open"] .shubhu-glow-dock,
+  html[data-shubhu-keyboard="open"] .shubhu-mobile-mini-dock,
+  html[data-shubhu-sheet="open"] .shubhu-glow-dock,
+  html[data-shubhu-sheet="open"] .shubhu-mobile-mini-dock {
+    opacity: 0;
+    transform: translateY(120%);
+    pointer-events: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .shubhu-track-sheet-backdrop {
+    display: none;
+  }
+}
+
+.shubhu-mobile-mini-bar {
+  background: var(--mobile-mini-bg);
+  border: 1px solid var(--mobile-mini-border);
+  box-shadow:
+    0 18px 44px -16px rgba(var(--mp-shadow-rgb), 0.82),
+    0 0 34px rgba(var(--theme-glow-rgb), 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+/* Phone search header slides away on scroll down and returns on scroll up. */
+@media (max-width: 639.98px) {
+  .shubhu-app-header.shubhu-header-phone-scroll {
+    transition:
+      height 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+      padding 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.34s ease,
+      border-color 0.3s ease;
+    will-change: transform, height;
+  }
+
+  .shubhu-app-header.shubhu-header-phone-scroll.is-phone-hidden {
+    height: 0 !important;
+    min-height: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    border-bottom-color: transparent !important;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+    transform: translateY(-100%);
+  }
+}
+
+.shubhu-app-header {
+  background-color: var(--theme-header-bg);
+  background-image: linear-gradient(
+    90deg,
+    rgba(var(--theme-glow-rgb), 0.08) 0%,
+    transparent 42%,
+    rgba(var(--theme-secondary-rgb), 0.06) 100%
+  );
+  border-bottom-color: var(--theme-border);
+  box-shadow: inset 0 -1px 0 rgba(var(--theme-edge-rgb), 0.08);
+}
+
+.shubhu-text-muted {
+  color: var(--theme-lavender);
+}
+
+.shubhu-icon-accent {
+  color: var(--theme-icon);
+}
+
+.shubhu-mix-gradient-1 { background-image: var(--mix-gradient-1); }
+.shubhu-mix-gradient-2 { background-image: var(--mix-gradient-2); }
+.shubhu-mix-gradient-3 { background-image: var(--mix-gradient-3); }
+.shubhu-mix-gradient-4 { background-image: var(--mix-gradient-4); }
+.shubhu-mix-gradient-5 { background-image: var(--mix-gradient-5); }
+.shubhu-mix-gradient-6 { background-image: var(--mix-gradient-6); }
+.shubhu-mix-gradient-7 { background-image: var(--mix-gradient-7); }
+
+.shubhu-placeholder-gradient-1 { background-image: var(--placeholder-gradient-1); }
+.shubhu-placeholder-gradient-2 { background-image: var(--placeholder-gradient-2); }
+.shubhu-placeholder-gradient-3 { background-image: var(--placeholder-gradient-3); }
+.shubhu-placeholder-gradient-4 { background-image: var(--placeholder-gradient-4); }
+
+.shubhu-home-gradient {
+  background-image: var(--home-gradient);
+}
+
+/* â”€â”€ Premium atmospheric themes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+   These rules are scoped to the two replacement themes only, so Graphite
+   Ivory keeps its exact original palette and surface treatment. Scoped only. */
+[data-theme="aurora"] .shubhu-radial-bg,
+[data-theme="ocean"] .shubhu-radial-bg {
+  background-color: var(--background);
+  background-image: var(--theme-atmosphere);
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+[data-theme="aurora"] [data-theme-region="app"]:not(.shubhu-radial-bg) > div.flex-1,
+[data-theme="ocean"] [data-theme-region="app"]:not(.shubhu-radial-bg) > div.flex-1,
+[data-theme="aurora"] [data-theme-region="app"] > main.flex-1,
+[data-theme="ocean"] [data-theme-region="app"] > main.flex-1 {
+  background-color: transparent;
+  background-image: var(--theme-atmosphere);
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+[data-theme="aurora"] [data-theme-region="sidebar"],
+[data-theme="ocean"] [data-theme-region="sidebar"],
+[data-theme="aurora"] aside.bg-neutral-950\/80,
+[data-theme="ocean"] aside.bg-neutral-950\/80,
+[data-theme="aurora"] nav.bg-neutral-950\/90,
+[data-theme="ocean"] nav.bg-neutral-950\/90 {
+  border-color: rgba(var(--theme-edge-rgb), 0.16);
+  background-image: linear-gradient(
+    155deg,
+    rgba(var(--theme-edge-rgb), 0.08) 0%,
+    transparent 34%,
+    rgba(var(--theme-glow-rgb), 0.05) 100%
+  );
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.42),
+    0 0 32px rgba(var(--theme-glow-rgb), 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="aurora"] header.bg-neutral-950\/80,
+[data-theme="ocean"] header.bg-neutral-950\/80 {
+  border-bottom-color: rgba(var(--theme-edge-rgb), 0.14);
+  background-image: linear-gradient(
+    90deg,
+    rgba(var(--theme-glow-rgb), 0.08) 0%,
+    transparent 42%,
+    rgba(var(--theme-secondary-rgb), 0.06) 100%
+  );
+  box-shadow: inset 0 -1px 0 rgba(var(--theme-edge-rgb), 0.08);
+}
+
+[data-theme="aurora"] input.bg-neutral-900\/70,
+[data-theme="ocean"] input.bg-neutral-900\/70 {
+  border-color: rgba(var(--theme-edge-rgb), 0.14);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(var(--theme-glow-rgb), 0.04);
+}
+
+[data-theme="aurora"] input:focus,
+[data-theme="ocean"] input:focus {
+  box-shadow:
+    0 0 0 3px rgba(var(--theme-accent-rgb), 0.09),
+    0 0 20px rgba(var(--theme-glow-rgb), 0.12);
+}
+
+/* Artist page editor: keep the search focus ring inside its pick block, so the
+   glow never spills over the block border or a chip. */
+[data-theme] input.artist-editor-input:focus,
+[data-theme] input.artist-editor-input:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--theme-accent);
+}
+
+/* â”€â”€ Search header sizing/contrast â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+   Desktop uses a generous but capped width; `min(100%, â€¦)` lets it shrink
+   before it can push into the profile controls. Mobile keeps its own compact
+   sizing and is deliberately unaffected by the desktop width. */
+.shubhu-desktop-search {
+  width: min(100%, 480px);
+  max-width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .shubhu-desktop-search {
+    width: min(100%, 500px);
+  }
+}
+
+@media (min-width: 1280px) {
+  .shubhu-desktop-search {
+    width: min(100%, 540px);
+  }
+}
+
+.shubhu-mobile-search-input {
+  appearance: none;
+  color: var(--color-white);
+  background: color-mix(in oklab, var(--color-neutral-950) 88%, var(--color-neutral-900));
+  border: 1px solid color-mix(in oklab, var(--color-white) 18%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--color-white) 8%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.22);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.shubhu-mobile-search-input::placeholder {
+  color: var(--color-neutral-400);
+  opacity: 0.95;
+}
+
+/* Mic button lives inside the search field on both phone and laptop, so hide
+   the browser's own clear (x) control that would sit on top of it. */
+.shubhu-search-with-mic::-webkit-search-cancel-button,
+.shubhu-mobile-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* ── "What's this song?" listening stage ───────────────────────────────────
+   A soft pink blob with two thin rings, like the YouTube Music listening
+   screen. Only the blob animates; the rings stay still and quiet. */
+.shubhu-wts-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.shubhu-wts-ring {
+  position: absolute;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  pointer-events: none;
+}
+
+.shubhu-wts-ring-outer {
+  inset: 0;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.035), transparent 68%);
+}
+
+.shubhu-wts-ring-inner {
+  inset: 8%;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.shubhu-wts-blob {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 62%;
+  height: 62%;
+  border-radius: 46% 54% 52% 48% / 48% 44% 56% 52%;
+  background: radial-gradient(circle at 35% 28%, #ffd3de 0%, #ffa3bd 42%, #f472b6 100%);
+  color: #ffffff;
+  box-shadow: 0 0 56px rgba(244, 114, 182, 0.32);
+  transition: filter 0.25s ease, opacity 0.25s ease;
+}
+
+.shubhu-wts-stage.is-live .shubhu-wts-blob {
+  animation:
+    shubhu-wts-morph 3.6s ease-in-out infinite,
+    shubhu-wts-pulse 1.8s ease-in-out infinite;
+}
+
+.shubhu-wts-stage.is-thinking .shubhu-wts-blob {
+  filter: saturate(0.85);
+  opacity: 0.92;
+}
+
+@keyframes shubhu-wts-morph {
+  0%,
+  100% {
+    border-radius: 46% 54% 52% 48% / 48% 44% 56% 52%;
+    transform: rotate(0deg);
+  }
+  33% {
+    border-radius: 55% 45% 44% 56% / 52% 56% 44% 48%;
+    transform: rotate(4deg);
+  }
+  66% {
+    border-radius: 48% 52% 58% 42% / 44% 50% 50% 56%;
+    transform: rotate(-4deg);
+  }
+}
+
+@keyframes shubhu-wts-pulse {
+  0%,
+  100% {
+    scale: 1;
+  }
+  50% {
+    scale: 1.045;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-wts-stage.is-live .shubhu-wts-blob {
+    animation: none;
+  }
+}
+
+.shubhu-mobile-search-input:focus {
+  border-color: color-mix(in oklab, var(--theme-accent) 60%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--theme-accent) 16%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--color-white) 10%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.shubhu-mobile-search-submit {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  color: var(--color-white);
+  background: color-mix(in oklab, var(--color-neutral-950) 82%, transparent);
+  border: 1px solid color-mix(in oklab, var(--color-white) 20%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--color-white) 10%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.22);
+  transition: transform 120ms ease, border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.shubhu-mobile-search-submit svg {
+  fill: none;
+  stroke: currentColor;
+}
+
+.shubhu-mobile-search-submit:hover {
+  border-color: color-mix(in oklab, var(--theme-accent) 55%, transparent);
+  background: color-mix(in oklab, var(--color-neutral-900) 90%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--theme-accent) 12%, transparent),
+    0 8px 22px rgba(0, 0, 0, 0.26);
+}
+
+.shubhu-mobile-search-submit:active {
+  transform: scale(0.94);
+  background: color-mix(in oklab, var(--theme-accent) 18%, var(--color-neutral-950));
+}
+
+[data-theme="aurora"] .bg-neutral-900\/50,
+[data-theme="ocean"] .bg-neutral-900\/50,
+[data-theme="aurora"] .bg-neutral-900\/40,
+[data-theme="ocean"] .bg-neutral-900\/40,
+[data-theme="aurora"] .bg-neutral-900\/60,
+[data-theme="ocean"] .bg-neutral-900\/60,
+[data-theme="aurora"] .bg-neutral-950\/40,
+[data-theme="ocean"] .bg-neutral-950\/40,
+[data-theme="aurora"] .bg-neutral-950\/60,
+[data-theme="ocean"] .bg-neutral-950\/60,
+[data-theme="aurora"] .bg-neutral-950\/75,
+[data-theme="ocean"] .bg-neutral-950\/75 {
+  border-color: rgba(var(--theme-edge-rgb), 0.11);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+[data-theme="aurora"] .hover\:bg-neutral-800\/80:hover,
+[data-theme="ocean"] .hover\:bg-neutral-800\/80:hover,
+[data-theme="aurora"] .hover\:bg-neutral-800\/70:hover,
+[data-theme="ocean"] .hover\:bg-neutral-800\/70:hover,
+[data-theme="aurora"] .hover\:bg-neutral-800\/60:hover,
+[data-theme="ocean"] .hover\:bg-neutral-800\/60:hover {
+  border-color: rgba(var(--theme-edge-rgb), 0.24);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.3),
+    0 0 22px rgba(var(--theme-glow-rgb), 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="aurora"] .bg-emerald-500,
+[data-theme="ocean"] .bg-emerald-500 {
+  box-shadow:
+    0 10px 26px rgba(var(--theme-accent-rgb), 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="aurora"] .bg-emerald-500:hover,
+[data-theme="ocean"] .bg-emerald-500:hover {
+  box-shadow:
+    0 0 0 1px rgba(var(--theme-edge-rgb), 0.35),
+    0 14px 34px rgba(var(--theme-accent-rgb), 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+[data-theme="aurora"] .bg-emerald-500\/15,
+[data-theme="ocean"] .bg-emerald-500\/15 {
+  box-shadow: inset 0 0 18px rgba(var(--theme-accent-rgb), 0.08);
+}
+
+[data-theme="aurora"] [aria-pressed="true"]:not(.shubhu-like-btn):not(.shubhu-icon-toggle),
+[data-theme="ocean"] [aria-pressed="true"]:not(.shubhu-like-btn):not(.shubhu-icon-toggle),
+[data-theme="aurora"] [aria-selected="true"],
+[data-theme="ocean"] [aria-selected="true"],
+[data-theme="aurora"] [data-state="active"],
+[data-theme="ocean"] [data-state="active"] {
+  box-shadow:
+    0 0 0 1px rgba(var(--theme-edge-rgb), 0.18),
+    0 10px 30px rgba(var(--theme-glow-rgb), 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Bare icon toggles must not inherit the generic pressed-state glow: with no
+   surface or border radius it paints as a hard square around the glyph. The
+   like button's burst lives in .shubhu-heart, and the player-bar shuffle /
+   repeat use their own colour + dot, so their active state stays readable. */
+[data-theme="aurora"] .shubhu-like-btn,
+[data-theme="ocean"] .shubhu-like-btn,
+[data-theme="aurora"] .shubhu-icon-toggle,
+[data-theme="ocean"] .shubhu-icon-toggle {
+  box-shadow: none;
+}
+
+[data-theme="aurora"] .border-emerald-500\/60,
+[data-theme="ocean"] .border-emerald-500\/60 {
+  box-shadow:
+    0 12px 32px rgba(var(--theme-glow-rgb), 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="aurora"] footer,
+[data-theme="ocean"] footer {
+  box-shadow:
+    0 20px 55px rgba(0, 0, 0, 0.42),
+    0 0 26px rgba(var(--theme-glow-rgb), 0.1),
+    inset 0 1px 0 rgba(var(--theme-edge-rgb), 0.14);
+}
+
+[data-theme="aurora"] input[type="range"],
+[data-theme="ocean"] input[type="range"] {
+  filter: drop-shadow(0 0 5px rgba(var(--theme-glow-rgb), 0.22));
+}
+
+[data-theme="aurora"] *,
+[data-theme="ocean"] * {
+  scrollbar-color: rgba(var(--theme-edge-rgb), 0.28) transparent;
+}
+
+[data-theme="aurora"] ::-webkit-scrollbar-thumb,
+[data-theme="ocean"] ::-webkit-scrollbar-thumb {
+  background: rgba(var(--theme-edge-rgb), 0.28);
+  box-shadow: 0 0 8px rgba(var(--theme-glow-rgb), 0.12);
+}
+
+[data-theme="aurora"] ::-webkit-scrollbar-thumb:hover,
+[data-theme="ocean"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--theme-edge-rgb), 0.42);
+}
+
+/* â”€â”€ Shelf and card finish â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+   A single sheen on every media card keeps the shelves from reading as flat
+   grey boxes, and the hairline separators in track lists stay visible on the
+   deep purple ground. */
+[data-theme="aurora"] :where(.bg-neutral-900\/50, .bg-neutral-900\/40, .bg-neutral-950\/40),
+[data-theme="ocean"] :where(.bg-neutral-900\/50, .bg-neutral-900\/40, .bg-neutral-950\/40) {
+  background-image: linear-gradient(165deg, rgba(255, 255, 255, 0.045) 0%, transparent 46%);
+}
+
+[data-theme="aurora"] :where(.divide-neutral-900, .divide-neutral-800) > :not([hidden]) ~ :not([hidden]),
+[data-theme="ocean"] :where(.divide-neutral-900, .divide-neutral-800) > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Text selection picks up the active theme tint. */
+::selection {
+  background: color-mix(in oklab, var(--theme-accent) 32%, transparent);
+  color: var(--color-white);
+}
+
+/* Glass panel floating style */
+.floating-panel {
+  background: color-mix(in oklab, var(--color-neutral-950) 78%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in oklab, var(--color-white) 8%, transparent);
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--foreground) 20%, transparent);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--foreground) 34%, transparent);
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-hide {
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* Playlist gradient overlay */
+.playlist-gradient {
+  background: linear-gradient(transparent 0%, var(--background) 100%);
+}
+
+/* Range input styling */
+input[type="range"] {
+  height: 4px;
+  accent-color: var(--theme-accent);
+  cursor: pointer;
+}
+
+input[type="range"]:hover {
+  accent-color: var(--theme-accent-strong);
+}
+
+/* Settings â†’ Playback crossfade slider: big thumb, filled emerald track. */
+input[type="range"].shubhu-crossfade-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 26px;
+  background: transparent;
+  filter: none;
+  --cf-fill: 50%;
+}
+input[type="range"].shubhu-crossfade-range::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    #34d399 var(--cf-fill),
+    rgba(255, 255, 255, 0.12) var(--cf-fill)
+  );
+}
+input[type="range"].shubhu-crossfade-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -9px;
+  border-radius: 50%;
+  border: none;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+}
+input[type="range"].shubhu-crossfade-range::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+input[type="range"].shubhu-crossfade-range::-moz-range-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: #34d399;
+}
+input[type="range"].shubhu-crossfade-range::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+}
+input[type="range"].shubhu-crossfade-range:disabled {
+  cursor: not-allowed;
+}
+input[type="range"].shubhu-crossfade-range:focus-visible {
+  outline: 2px solid rgba(52, 211, 153, 0.65);
+  outline-offset: 4px;
+  border-radius: 999px;
+}
+
+/* Mobile: never allow horizontal overflow/shift from any child */
+@media (max-width: 639px) {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+}
+
+/* Safe-area bottom padding for mobile notch devices */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Lyrics vertical scrollbar */
+.lyrics-scroll {
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.lyrics-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 0;
+}
+.lyrics-scroll::-webkit-scrollbar:horizontal {
+  display: none;
+  height: 0;
+}
+.lyrics-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+}
+.lyrics-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.35);
+  border-radius: 3px;
+}
+
+/* Full-screen Now Playing: vinyl rotation + background fade */
+@keyframes shubhu-vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.shubhu-vinyl {
+  animation: shubhu-vinyl-spin 12s linear infinite;
+  will-change: transform;
+}
+
+@keyframes shubhu-bg-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.shubhu-bg-fade {
+  animation: shubhu-bg-fade 600ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-vinyl {
+    animation: none;
+  }
+  .shubhu-bg-fade {
+    animation: none;
+  }
+}
+
+/* Home "Top songs right now" 3D carousel.
+   The stage carries its own inner padding and edge mask so the outermost
+   visible cards fade out inside the frame instead of being sliced by it. */
+.shubhu-carousel-stage {
+  padding-inline: var(--carousel-stage-pad-x, 24px);
+  overflow: hidden;
+}
+
+.home-carousel-fade {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0,
+    #000 var(--carousel-fade-edge, 12%),
+    #000 calc(100% - var(--carousel-fade-edge, 12%)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0,
+    #000 var(--carousel-fade-edge, 12%),
+    #000 calc(100% - var(--carousel-fade-edge, 12%)),
+    transparent 100%
+  );
+}
+
+/* The featured card owns its height on desktop: a square card up to the
+   shared max width sits in a stage that is exactly as tall as the card, so
+   there is no empty square around it. Phone stays at the old 220px stage /
+   188px card. */
+.chart-hero-stage {
+  height: 220px;
+}
+
+@media (min-width: 640px) {
+  .chart-hero-stage {
+    height: auto;
+  }
+}
+
+/* Mobile coverflow keeps the same compact proportion as the approved mockup:
+   the stage just fits the cover plus a small amount of breathing room. */
+@media (max-width: 639px) {
+  .shubhu-carousel-stage {
+    --carousel-h: clamp(200px, 58vw, 270px);
+    height: var(--carousel-h);
+  }
+}
+
+/* App-like feel on touch devices and when installed as a PWA */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+@media (display-mode: standalone) {
+  html,
+  body {
+    /* No pull-to-refresh / rubber-banding that would feel like a webpage. */
+    overscroll-behavior: none;
+  }
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  input,
+  textarea {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+   SHUBHU MOTION SYSTEM
+   Hand-tuned micro-interactions for the player chrome. Pure CSS + inline SVG,
+   so it costs zero JS dependencies and keeps working inside the offline PWA
+   shell. Every effect is short (520â€“900ms) and settles exactly on its resting
+   state â€” nothing loops forever and nothing fights the theme accent colour.
+   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+
+.shubhu-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+/* --- Focus: no square box after a mouse click ------------------------- */
+/* Chrome/Edge can leave a square focus outline sitting around an icon button
+   right after it is clicked, which reads as a stray "selected" box over the
+   artwork. Pointer focus is therefore silent everywhere; keyboard focus still
+   gets a visible ring, so the app stays usable without a mouse. */
+/* One keyboard-focus system for every interactive surface, not just the
+   desktop player controls. Pointer focus stays quiet; keyboard focus never
+   disappears, including on icon-only buttons and form fields. */
+:where(button, a, input, select, textarea, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 3px;
+}
+
+/* Row actions hide until hover for pointer users. Keyboard users must see the
+   same control the moment it takes focus, so reveal the whole action set on
+   :has(:focus-visible) instead of :focus-within: a mouse click also focuses a
+   button, and :focus-within would then leave that row's icons stuck visible
+   while another row is hovered. */
+.shubhu-row-in:has(:focus-visible) .shubhu-like-btn,
+.shubhu-row-in:has(:focus-visible) button[title="More options"],
+.shubhu-row-in:has(:focus-visible) .shubhu-row-action-hidden {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+.shubhu-row-in:has(:focus-visible) .shubhu-row-action-hidden {
+  display: block !important;
+}
+
+/* The playing row keeps its own green identity instead of looking like any
+   hovered row. Hover deepens the same tint, so the two states never collide. */
+.shubhu-row-playing {
+  background-image: linear-gradient(
+    90deg,
+    rgba(52, 211, 153, 0.16) 0%,
+    rgba(52, 211, 153, 0.05) 55%,
+    rgba(52, 211, 153, 0) 100%
+  );
+  border-color: rgba(52, 211, 153, 0.32) !important;
+  box-shadow:
+    inset 3px 0 0 0 #34d399,
+    0 0 22px -8px rgba(52, 211, 153, 0.5);
+}
+
+.shubhu-row-playing:hover {
+  background-image: linear-gradient(
+    90deg,
+    rgba(52, 211, 153, 0.24) 0%,
+    rgba(52, 211, 153, 0.08) 55%,
+    rgba(52, 211, 153, 0) 100%
+  );
+  border-color: rgba(52, 211, 153, 0.45) !important;
+}
+
+/* Remote cover art can be blocked or slow (offline phones, strict networks).
+   Give every YouTube thumbnail a real, local still underneath it so the frame
+   never collapses to a flat empty colour while the network is unavailable. */
+img[src*="hqdefault"],
+img[src*="mqdefault"],
+img[src*="maxresdefault"] {
+  background-image: url("/placeholder.svg");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* --- Shared one-shot glow ring ---------------------------------------- */
+@keyframes shubhu-glow-burst {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+.shubhu-glow-ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 9999px;
+  border: 1px solid currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shubhu-icon-wrap[data-pulse] .shubhu-glow-ring {
+  animation: shubhu-glow-burst 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* â•â•â• LIKE â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+.shubhu-heart {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.shubhu-heart > svg {
+  overflow: visible;
+  transform-origin: 50% 55%;
+}
+
+@keyframes shubhu-heart-pop {
+  0% {
+    transform: scale(1);
+  }
+  18% {
+    transform: scale(0.74);
+  }
+  46% {
+    transform: scale(1.3);
+  }
+  70% {
+    transform: scale(0.93);
+  }
+  86% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.shubhu-heart[data-burst] > svg {
+  animation: shubhu-heart-pop 620ms cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+
+.shubhu-heart-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+@keyframes shubhu-heart-particle {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(0) scale(0.2);
+  }
+  12% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(var(--d)) scale(0.45);
+  }
+}
+
+.shubhu-heart-burst i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--s);
+  height: var(--s);
+  margin-left: calc(var(--s) / -2);
+  margin-top: calc(var(--s) / -2);
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0;
+}
+
+.shubhu-heart[data-burst] .shubhu-heart-burst i {
+  animation: shubhu-heart-particle 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes shubhu-heart-ring {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.3);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+.shubhu-heart-ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  border: 1.5px solid currentColor;
+  opacity: 0;
+}
+
+.shubhu-heart[data-burst] .shubhu-heart-ring {
+  animation: shubhu-heart-ring 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* â•â•â• SHUFFLE â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* The two crossing lanes riffle past each other â€” the gesture of a deck
+   being cut â€” instead of the whole glyph spinning. */
+@keyframes shubhu-shuffle-lift {
+  0% {
+    transform: translate(0, 0);
+  }
+  28% {
+    transform: translate(1.8px, -1.5px);
+  }
+  52% {
+    transform: translate(-1.2px, 1px);
+  }
+  76% {
+    transform: translate(0.6px, -0.5px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes shubhu-shuffle-drop {
+  0% {
+    transform: translate(0, 0);
+  }
+  28% {
+    transform: translate(-1.8px, 1.5px);
+  }
+  52% {
+    transform: translate(1.2px, -1px);
+  }
+  76% {
+    transform: translate(-0.6px, 0.5px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+.shubhu-icon-wrap[data-pulse] .shubhu-shuffle-lift {
+  animation: shubhu-shuffle-lift 620ms cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+
+.shubhu-icon-wrap[data-pulse] .shubhu-shuffle-drop {
+  animation: shubhu-shuffle-drop 620ms cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+
+.shubhu-shuffle-on {
+  filter: drop-shadow(0 0 5px currentColor);
+}
+
+/* â•â•â• LOOP / REPEAT â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* The glyph redraws itself once â€” the two arrows trace back in â€” instead of
+   sweeping a separate ring around the icon. The ring read as a stray circle
+   on mobile, where the control is only 20px wide. `pathLength="1"` on every
+   sub-path makes one dash rule draw all four strokes together. */
+.shubhu-repeat-glyph path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.shubhu-icon-wrap[data-pulse] .shubhu-repeat-glyph path {
+  animation: shubhu-loop-draw 680ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes shubhu-loop-draw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  62% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.shubhu-loop-on {
+  filter: drop-shadow(0 0 5px currentColor);
+}
+
+/* â•â•â• ADD TO PLAYLIST â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+.shubhu-listplus {
+  transition:
+    opacity 280ms ease,
+    transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: 50% 50%;
+}
+
+.shubhu-listplus.is-added {
+  opacity: 0;
+  transform: scale(0.4) rotate(-90deg);
+}
+
+.shubhu-check {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity 300ms ease,
+    transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: 50% 50%;
+}
+
+.shubhu-check.is-added {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.shubhu-check path {
+  stroke-dasharray: 26;
+  stroke-dashoffset: 26;
+  transition: stroke-dashoffset 460ms cubic-bezier(0.65, 0, 0.35, 1) 80ms;
+}
+
+.shubhu-check.is-added path {
+  stroke-dashoffset: 0;
+}
+
+@keyframes shubhu-plus-one {
+  0% {
+    opacity: 0;
+    transform: translate(2px, 6px) scale(0.7);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(4px, -2px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(9px, -15px) scale(0.95);
+  }
+}
+
+.shubhu-plus-one {
+  position: absolute;
+  right: -10px;
+  top: -9px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  animation: shubhu-plus-one 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* â•â•â• PLAY / PAUSE â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* The accent disc lives on a pseudo-element so hover grows only the circle
+   by ~2px. Scaling the button itself moved the play triangle under the
+   cursor, which read as the glyph sliding off-centre. */
+.shubhu-play-btn {
+  position: relative;
+  isolation: isolate;
+}
+
+.shubhu-play-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 9999px;
+  background: var(--theme-accent);
+  transition: transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.shubhu-play-btn:hover::before {
+  transform: scale(1.06);
+}
+
+.shubhu-play-btn:active::before {
+  transform: scale(0.97);
+}
+
+.shubhu-play-btn > * {
+  position: relative;
+  z-index: 1;
+}
+
+.shubhu-playmorph {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.shubhu-playmorph > svg {
+  transition:
+    opacity 110ms ease-out,
+    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* The outgoing glyph clears out first: if both faded at once, the triangle and
+   the two bars overlapped mid-swap and read as one cut, broken icon. */
+.shubhu-playmorph > svg[data-resting="hidden"] {
+  opacity: 0;
+  transform: scale(0.55) rotate(-40deg);
+  transition-delay: 0ms;
+}
+
+.shubhu-playmorph > svg[data-resting="shown"] {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+  transition-delay: 110ms;
+}
+
+/* â•â•â• REORDERABLE QUEUE ROWS â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* Rows keep their DOM slot during a drag and move with transforms, so the
+   list never re-flows under the finger. */
+.shubhu-reorder-row {
+  position: relative;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  will-change: transform;
+}
+
+.shubhu-reorder-row.is-dragging {
+  z-index: 30;
+  cursor: grabbing;
+  touch-action: none;
+  background-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* Images must never start the browser's native drag when the row is dragged. */
+.shubhu-reorder-row img {
+  -webkit-user-drag: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Starting a drag from the grip never scrolls the list underneath. */
+.shubhu-reorder-handle {
+  touch-action: none;
+  cursor: grab;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+
+/* â•â•â• LIST ROWS â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+@keyframes shubhu-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    /* `none` (not translateY(0)) so the settled row never becomes a containing
+       block for the fixed-position bottom sheet it hosts on mobile. */
+    transform: none;
+  }
+}
+
+.shubhu-row-in {
+  animation: shubhu-row-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* â•â•â• REDUCED MOTION â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-icon-wrap[data-pulse] .shubhu-glow-ring,
+  .shubhu-icon-wrap[data-pulse] .shubhu-repeat-glyph path,
+  .shubhu-icon-wrap[data-pulse] .shubhu-shuffle-lift,
+  .shubhu-icon-wrap[data-pulse] .shubhu-shuffle-drop,
+  .shubhu-heart[data-burst] > svg,
+  .shubhu-heart[data-burst] .shubhu-heart-burst i,
+  .shubhu-heart[data-burst] .shubhu-heart-ring,
+  .shubhu-plus-one,
+  .shubhu-row-in {
+    animation: none;
+  }
+
+  .shubhu-heart-burst,
+  .shubhu-glow-ring,
+  .shubhu-plus-one {
+    display: none;
+  }
+
+  .shubhu-listplus,
+  .shubhu-check,
+  .shubhu-playmorph > svg {
+    transition-duration: 1ms;
+  }
+}
+
+/* --- NOW PLAYING FULLSCREEN OPEN / CLOSE -------------------------------- */
+/* Mini player se bade player me jaate waqt backdrop fade hota hai aur frame
+   neeche se halka sa lift hokar settle karta hai. */
+.shubhu-np-enter {
+  animation: shubhu-np-fade-in 260ms ease-out both;
+}
+
+.shubhu-np-exit {
+  animation: shubhu-np-fade-out 240ms ease-in both;
+  pointer-events: none;
+}
+
+.shubhu-np-enter .shubhu-np-frame {
+  animation: shubhu-np-frame-in 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.shubhu-np-exit .shubhu-np-frame {
+  animation: shubhu-np-frame-out 240ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes shubhu-np-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes shubhu-np-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes shubhu-np-frame-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shubhu-np-frame-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(20px) scale(0.99);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-np-enter,
+  .shubhu-np-exit,
+  .shubhu-np-enter .shubhu-np-frame,
+  .shubhu-np-exit .shubhu-np-frame {
+    animation: none;
+  }
+}
+
+/* One global reduced-motion contract. Component-level whitelists used to miss
+   Tailwind animate-* classes; this covers the whole app while keeping opacity
+   feedback (which is not motion) intact. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* â”€â”€ Settings save toast â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+   One slot, top-centre. Enters with a fade + slide-down, leaves with a short
+   fade. The tick mark pops a beat later so the eye lands on it. */
+@keyframes shubhu-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shubhu-toast-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+}
+
+@keyframes shubhu-toast-check {
+  0% {
+    transform: scale(0);
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes shubhu-check-pop {
+  0% {
+    transform: scale(0.9);
+  }
+  55% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.shubhu-settings-toast-in {
+  animation: shubhu-toast-in 220ms ease-out both;
+}
+
+.shubhu-settings-toast-out {
+  animation: shubhu-toast-out 200ms ease-in both;
+}
+
+.shubhu-settings-toast-check {
+  animation: shubhu-toast-check 300ms ease-out both;
+}
+
+.shubhu-check-pop {
+  animation: shubhu-check-pop 250ms ease-out both;
+}
+
+/* Artwork setting also trims the player cover on phones, so the layout matches
+   the lighter image request instead of upscaling a small thumbnail. */
+html[data-image-quality="data-saver"] .shubhu-mp-artworkStage {
+  max-width: 240px;
+  margin-inline: auto;
+}
+
+html[data-image-quality="high"] .shubhu-mp-artworkFrame {
+  max-width: 420px;
+  margin-inline: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-settings-toast-in,
+  .shubhu-settings-toast-out,
+  .shubhu-settings-toast-check,
+  .shubhu-check-pop {
+    animation: none;
+  }
+}
+
+/* Library cards: hold-to-drag must never trigger the browser's image callout,
+   text selection or native context menu on touch devices. */
+.library-grid,
+.library-grid * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.library-grid img {
+  -webkit-user-drag: none;
+}
+
+/* â”€â”€ Pull-to-refresh vinyl â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+   One keyframe only: the record spins while a refresh is in flight. Rotation
+   during the pull itself is an inline transform, so it can follow the finger.
+   Reduced-motion users never get this class: the hook omits the animation. */
+@keyframes ptr-vinyl-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* â”€â”€ Better Lyrics karaoke â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+   Each provider part (syllable or word) paints a left-to-right gradient whose
+   stop is driven by --lyric-fill, updated from the rAF loop. The text of a
+   part is never split, so Devanagari conjuncts and combining marks keep their
+   shaping while the fill sweeps underneath them. */
+.shubhu-karaoke-part {
+  --lyric-fill: 0;
+  --lyric-soft: 0em;
+  --lyric-sung: #ffffff;
+  --lyric-pending: rgba(255, 255, 255, 0.27);
+  background-image: linear-gradient(
+    90deg,
+    var(--lyric-sung) 0%,
+    var(--lyric-sung) calc(var(--lyric-fill) * 100% - var(--lyric-soft)),
+    var(--lyric-pending) calc(var(--lyric-fill) * 100% + var(--lyric-soft)),
+    var(--lyric-pending) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+
+/* Chrome will not advance a text-shadow transition on gradient-clipped text,
+   so the glow is toggled by class instead: every part already sung keeps a
+   faint halo (a lit trail behind the voice) and the part being sung right now
+   carries the bright core. */
+.shubhu-karaoke-part.is-sung {
+  text-shadow: 0 0 0.35em rgba(255, 255, 255, 0.26);
+}
+
+.shubhu-karaoke-part.is-singing {
+  text-shadow:
+    0 0 0.4em rgba(255, 255, 255, 0.7),
+    0 0 1.15em rgba(110, 231, 183, 0.5);
+}
+
+/* The active line gets a barely-there ambient halo so it lifts off the blurred
+   neighbours without washing out the words that are still to be sung. */
+.shubhu-karaoke-line--active {
+  text-shadow: 0 0 56px rgba(255, 255, 255, 0.05);
+}
+
+/* Apple Music style waiting dots during silent / instrumental parts.
+   The glow is driven by playback progress in BetterLyricsPanel: it travels
+   left to right once across the real gap length and never loops. */
+.shubhu-gap-dots > span {
+  opacity: 0.28;
+  will-change: opacity, box-shadow;
+}
+
+.shubhu-karaoke-part::selection {
+  -webkit-text-fill-color: #ffffff;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+[dir="rtl"] .shubhu-karaoke-part {
+  background-image: linear-gradient(
+    270deg,
+    var(--lyric-sung) 0%,
+    var(--lyric-sung) calc(var(--lyric-fill) * 100% - var(--lyric-soft)),
+    var(--lyric-pending) calc(var(--lyric-fill) * 100% + var(--lyric-soft)),
+    var(--lyric-pending) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-karaoke-part,
+  .shubhu-karaoke-line {
+    transition: none;
+  }
+  .shubhu-gap-dots > span {
+    opacity: 0.7;
+  }
+  [data-line-idx] {
+    transition: none !important;
+  }
+  .shubhu-karaoke-part.is-singing {
+    text-shadow: none;
+  }
+}
+
+/* ── OG phone chrome and Home ─────────────────────────────────────────────
+   Flat black ground, floating dark pills and a separate round Search button.
+   Every rule is scoped to the OG theme or `shubhu-og-*` classes, so the other
+   three themes keep their exact styles. */
+[data-theme="og"] .shubhu-radial-bg {
+  background-color: var(--background);
+  background-image: none;
+}
+
+/* Shared dock glass: a dark, accent-tinted outline (not bright) and a soft
+   translucent surface so the blur reads behind the pills. */
+[data-theme="og"] {
+  --og-dock-border: color-mix(in srgb, var(--theme-accent) 28%, #161616);
+  --og-dock-surface: rgba(18, 18, 18, 0.72);
+}
+
+.shubhu-og-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  height: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px calc(10px + env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+
+/* Keep the mini player above the dock's blur strip so its cover, title and
+   buttons stay crisp in the compact scroll row. */
+[data-theme="og"] .shubhu-mobile-mini-dock {
+  z-index: 55;
+}
+
+/* Localised blur strip behind the bottom chrome (full dock and compact row
+   alike). It fades out at the top with a mask so there is no hard edge. */
+.shubhu-og-dock::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: -26px;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.62) 0%,
+    rgba(0, 0, 0, 0.34) 55%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 50%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, #000 50%, transparent 100%);
+}
+
+.shubhu-og-navbar,
+.shubhu-og-search-btn,
+.shubhu-og-minibar,
+.shubhu-og-dock-fab {
+  pointer-events: auto;
+}
+
+/* Compact-mode circle: collapsed to zero width in the full dock, it opens into
+   the active-tab circle on the left once the page scrolls down. */
+.shubhu-og-dock-fab {
+  flex: none;
+  width: 0;
+  height: 56px;
+  padding: 0;
+  margin-right: -8px;
+  border-width: 0;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  opacity: 0;
+  transform: scale(0.4);
+  pointer-events: none;
+  background: var(--og-dock-surface, rgba(18, 18, 18, 0.72));
+  border-color: var(--og-dock-border, rgba(255, 255, 255, 0.12));
+  color: #ffffff;
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(20px) saturate(150%);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    width 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-og-dock-fab svg {
+  width: 21px;
+  height: 21px;
+  flex: none;
+}
+
+.shubhu-og-navbar {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: 386px;
+  height: 62px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  background: var(--og-dock-surface, rgba(18, 18, 18, 0.72));
+  border: 1px solid var(--og-dock-border, rgba(255, 255, 255, 0.12));
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(20px) saturate(150%);
+  overflow: hidden;
+  transition:
+    flex-grow 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    padding 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease;
+}
+
+/* One highlight pill slides between the tabs instead of each tab fading its
+   own background. The width is one equal tab slot (navbar padding 5px each
+   side, 2px gaps between tabs). */
+.shubhu-og-tab-pill {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 5px;
+  z-index: 0;
+  width: calc(
+    (100% - 10px - (var(--og-tab-count, 4) - 1) * 2px) / var(--og-tab-count, 4)
+  );
+  border-radius: 999px;
+  background: rgba(var(--theme-accent-rgb), 0.2);
+  pointer-events: none;
+  opacity: 1;
+  transform: translateX(
+    calc(var(--og-active-index, 0) * 100% + var(--og-active-index, 0) * 2px)
+  );
+  transition:
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
+  will-change: transform;
+}
+
+.shubhu-og-tab-pill.is-hidden {
+  opacity: 0;
+}
+
+.shubhu-og-tab {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #9a9a9a;
+  cursor: pointer;
+  padding: 0 2px;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: color 0.22s ease;
+}
+
+.shubhu-og-tab svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.shubhu-og-tab span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.1px;
+}
+
+.shubhu-og-tab.active {
+  color: #ffffff;
+}
+
+.shubhu-og-tab:focus-visible,
+.shubhu-og-search-btn:focus-visible,
+.shubhu-og-dock-fab:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+.shubhu-og-search-btn {
+  flex: none;
+  width: 62px;
+  height: 62px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--og-dock-surface, rgba(18, 18, 18, 0.72));
+  border: 1px solid var(--og-dock-border, rgba(255, 255, 255, 0.12));
+  color: #ffffff;
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(20px) saturate(150%);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    width 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-og-search-btn.active {
+  /* Same soft tinted highlight as an active navigation tab, not a white fill. */
+  color: var(--theme-accent-strong, var(--theme-accent));
+  background: color-mix(in oklab, var(--theme-accent) 20%, var(--og-dock-surface, rgba(18, 18, 18, 0.72)));
+  border-color: var(--og-dock-border, rgba(255, 255, 255, 0.12));
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.shubhu-og-search-btn.active svg {
+  color: var(--theme-accent-strong, var(--theme-accent));
+}
+
+.shubhu-og-search-btn svg {
+  width: 23px;
+  height: 23px;
+  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1), height 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-og-minibar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 999px;
+  padding: 7px 8px;
+  background: var(--og-dock-surface, rgba(18, 18, 18, 0.72));
+  border: 1px solid var(--og-dock-border, rgba(255, 255, 255, 0.12));
+  box-shadow:
+    0 16px 36px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(20px) saturate(150%);
+  transition: gap 0.3s cubic-bezier(0.22, 1, 0.36, 1), padding 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-og-minibar-cover {
+  transition:
+    width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-og-minibar-title {
+  transition: font-size 0.22s ease;
+}
+
+.shubhu-og-minibar-artist {
+  max-height: 20px;
+  opacity: 1;
+  overflow: hidden;
+  transition:
+    max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
+    margin-top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shubhu-og-minibar-play,
+.shubhu-og-minibar-next {
+  transition:
+    width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease;
+}
+
+.shubhu-og-minibar-play {
+  border: 0;
+  color: #ffffff;
+  background: transparent;
+}
+
+/* The outlined circle belongs to Pause only (the two vertical bars). While
+   the Play triangle is showing the button stays borderless. */
+.shubhu-og-minibar-play.is-playing {
+  border: 1.6px solid rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.shubhu-og-minibar-play:active {
+  background: rgba(var(--theme-accent-rgb), 0.22);
+  border-color: var(--theme-accent);
+}
+
+@media (max-width: 639px) {
+  [data-theme="og"] .shubhu-mobile-mini-dock {
+    bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom) + 4px);
+    transition:
+      left 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+      right 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+      bottom 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.2s ease,
+      opacity 0.2s ease;
+  }
+
+  /* Scroll-down (compact) chrome: one row holding the active-tab circle, the
+     single-line mini player and the Search circle. The mini player's wrapper
+     slides down and narrows to the gap between the two circles. */
+  html[data-og-compact="true"] .shubhu-og-dock {
+    justify-content: space-between;
+  }
+
+  html[data-theme="og"][data-og-compact="true"] .shubhu-mobile-mini-dock {
+    left: 78px;
+    right: 78px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+
+  html[data-og-compact="true"] .shubhu-og-dock-fab {
+    width: 56px;
+    margin-right: 0;
+    border-width: 1px;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+
+  html[data-og-compact="true"] .shubhu-og-navbar {
+    flex-grow: 0;
+    padding-left: 0;
+    padding-right: 0;
+    overflow: hidden;
+    opacity: 0;
+    transform: translateY(10px) scale(0.9);
+    pointer-events: none;
+    border-color: transparent;
+  }
+
+  html[data-og-compact="true"] .shubhu-og-search-btn {
+    width: 56px;
+    height: 56px;
+  }
+
+  html[data-og-compact="true"] .shubhu-og-search-btn svg {
+    width: 21px;
+    height: 21px;
+  }
+
+  html[data-og-compact="true"] .shubhu-og-minibar {
+    gap: 6px;
+    padding: 7px;
+  }
+
+  html[data-og-compact="true"] .shubhu-og-minibar-cover {
+    width: 40px;
+    height: 40px;
+  }
+
+  html[data-og-compact="true"] .shubhu-og-minibar-title {
+    font-size: 14px;
+  }
+
+  html[data-og-compact="true"] .shubhu-og-minibar-artist {
+    max-height: 0;
+    margin-top: 0;
+    opacity: 0;
+  }
+
+  html[data-og-compact="true"] .shubhu-og-minibar-play,
+  html[data-og-compact="true"] .shubhu-og-minibar-next {
+    width: 38px;
+    height: 38px;
+  }
+}
+
+@media (min-width: 640px) {
+  .shubhu-og-dock {
+    display: none;
+  }
+}
+
+.shubhu-og-home {
+  /* Soft accent wash behind the greeting picks up the chosen OG colour. */
+  background:
+    radial-gradient(125% 250px at 16% 0%, rgba(var(--theme-accent-rgb), 0.17) 0%, transparent 72%),
+    #000000;
+  min-height: 100%;
+}
+
+.shubhu-og-home h1 {
+  font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.03em;
+}
+
+.shubhu-og-heading {
+  font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+}
+
+.shubhu-og-row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 0 16px 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.shubhu-og-row::-webkit-scrollbar {
+  display: none;
+}
+
+.shubhu-og-top-pill {
+  background: rgba(28, 28, 28, 0.92);
+  border: 1px solid rgba(var(--theme-accent-rgb), 0.22);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(16px);
+}
+
+/* Music-line icon in the top-right pill: five bars that breathe while music
+   plays. Each bar has its own low/high range and speed, so the group reads as
+   a soft music waveform instead of five bars all jumping to full height. The
+   animation only runs on `.is-playing`; pausing freezes every bar where it is,
+   and with no track playing they rest at the small heights set by `--rest`. */
+.shubhu-og-wave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  width: 21px;
+  height: 17px;
+  color: #ffffff;
+  transition: color 0.22s ease;
+}
+
+.shubhu-og-wave.is-playing {
+  color: var(--theme-accent);
+}
+
+.shubhu-og-wave > span {
+  display: block;
+  width: 2.5px;
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
+  transform-origin: center;
+  transform: scaleY(var(--rest, 0.4));
+  animation: shubhu-og-wave-bounce var(--dur, 1s) ease-in-out var(--delay, 0s) infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+.shubhu-og-wave > span:nth-child(1) {
+  --rest: 0.3;
+  --peak: 0.62;
+  --dur: 1.05s;
+  --delay: -0.25s;
+}
+
+.shubhu-og-wave > span:nth-child(2) {
+  --rest: 0.44;
+  --peak: 0.95;
+  --dur: 1.35s;
+  --delay: -0.7s;
+}
+
+.shubhu-og-wave > span:nth-child(3) {
+  --rest: 0.34;
+  --peak: 0.74;
+  --dur: 0.92s;
+  --delay: -0.15s;
+}
+
+.shubhu-og-wave > span:nth-child(4) {
+  --rest: 0.5;
+  --peak: 1;
+  --dur: 1.2s;
+  --delay: -0.5s;
+}
+
+.shubhu-og-wave > span:nth-child(5) {
+  --rest: 0.26;
+  --peak: 0.58;
+  --dur: 1.12s;
+  --delay: -0.38s;
+}
+
+.shubhu-og-wave.is-playing > span {
+  animation-play-state: running;
+}
+
+@keyframes shubhu-og-wave-bounce {
+  0% {
+    transform: scaleY(var(--rest, 0.4));
+  }
+  45% {
+    transform: scaleY(var(--peak, 0.8));
+  }
+  72% {
+    transform: scaleY(calc(var(--rest, 0.4) + (var(--peak, 0.8) - var(--rest, 0.4)) * 0.45));
+  }
+  100% {
+    transform: scaleY(var(--rest, 0.4));
+  }
+}
+
+/* OG phone Profile / Avatar Studio: dark tidy tiles that follow the accent
+   colour, so the avatar character cards sit with the rest of the OG theme. */
+:is([data-theme="og"], .shubhu-og-settings) .shubhu-avatar-studio > div:first-child {
+  background: #0e0e0e;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+}
+
+:is([data-theme="og"], .shubhu-og-settings) .shubhu-avatar-studio [data-avatar-card] > button:first-child {
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  background: #141414;
+  box-shadow: none;
+}
+
+:is([data-theme="og"], .shubhu-og-settings) .shubhu-avatar-studio [data-avatar-card] > button:first-child:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+:is([data-theme="og"], .shubhu-og-settings) .shubhu-avatar-studio [data-avatar-card] > button:first-child[aria-pressed="true"] {
+  border-color: var(--theme-accent);
+  box-shadow: 0 0 0 1px var(--theme-accent), 0 10px 22px -12px rgba(var(--theme-accent-rgb), 0.7);
+}
+
+:is([data-theme="og"], .shubhu-og-settings) .shubhu-avatar-studio [data-avatar-card] img {
+  background: #1a1a1a;
+}
+
+/* OG phone Library: even, tidy tiles that match the Home cards. The extra
+   class is added only to the Library view, so the other themes keep their
+   exact styles. */
+[data-theme="og"] .shubhu-og-library .library-grid {
+  column-gap: 10px;
+  row-gap: 14px;
+}
+
+[data-theme="og"] .shubhu-og-library .library-grid > * {
+  padding: 8px;
+  border-radius: 16px;
+  background: #111111;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+}
+
+[data-theme="og"] .shubhu-og-library .library-grid > *:hover {
+  background: #161616;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+  transform: none;
+  translate: none;
+  scale: none;
+}
+
+[data-theme="og"] .shubhu-og-library .library-grid > * > div:first-child {
+  border-radius: 12px;
+  margin-bottom: 10px;
+  box-shadow: none;
+}
+
+[data-theme="og"] .shubhu-og-library .library-grid > * h3 {
+  margin-bottom: 3px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+[data-theme="og"] .shubhu-og-library .library-grid > * p {
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+[data-theme="og"] .shubhu-og-library .shubhu-thumb-card {
+  padding: 8px;
+  border-radius: 16px;
+  background: #111111;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+}
+
+[data-theme="og"] .shubhu-og-library .shubhu-thumb-card:hover {
+  background: #161616;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+  transform: none;
+  translate: none;
+  scale: none;
+}
+
+[data-theme="og"] .shubhu-og-library .shubhu-thumb-card > span:first-child {
+  margin-bottom: 10px;
+}
+
+@media (min-width: 640px) {
+  [data-theme="og"] .shubhu-og-library .library-grid {
+    gap: 16px;
+  }
+}
+
+/* ── Phone Settings: compact OG-style skeleton ───────────────────────────
+   Every phone theme (OG, Ocean Glow, Aurora Glow) renders this compact view:
+   header + section tabs, then flat cards with label/control rows. Descriptions
+   and nested option cards are left out on purpose. The selected segment and
+   accents follow --theme-accent. Desktop (lg and up) keeps the original
+   Settings markup and styles. */
+.shubhu-og-settings {
+  /* Soft "light black" charcoal cards on a near-black ground: lifted enough to
+     read clearly without washing out the dark Settings look. */
+  --og-set-ground: #08080b;
+  --og-set-card: #17171c;
+  --og-set-tile: #222228;
+  --og-set-line: rgba(255, 255, 255, 0.09);
+  --og-set-line-soft: rgba(255, 255, 255, 0.065);
+  --og-set-accent-soft: color-mix(in srgb, var(--theme-accent) 16%, #212128);
+  --og-set-accent-line: color-mix(in srgb, var(--theme-accent) 42%, #33333c);
+  background: var(--og-set-ground);
+  color: #f5f5f5;
+}
+
+.shubhu-og-settings .shubhu-og-set-header {
+  border-bottom: 1px solid var(--og-set-line-soft);
+  background: var(--og-set-ground);
+}
+
+.shubhu-og-settings .shubhu-og-set-iconbtn,
+.shubhu-og-settings .shubhu-og-set-avatar {
+  border: 1px solid var(--og-set-line);
+  background: var(--og-set-tile);
+  color: #d4d4d4;
+}
+
+.shubhu-og-settings .shubhu-og-set-avatar {
+  border-color: var(--og-set-accent-line);
+}
+
+.shubhu-og-settings .shubhu-og-set-tabs {
+  background: var(--og-set-ground);
+}
+
+.shubhu-og-settings .shubhu-og-set-tab {
+  border: 1px solid var(--og-set-line);
+  background: #1a1a20;
+  color: #a6a6ad;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.shubhu-og-settings .shubhu-og-set-tab[aria-current="true"] {
+  background: var(--og-set-accent-soft);
+  border-color: var(--og-set-accent-line);
+  color: #ffffff;
+}
+
+.shubhu-og-settings .shubhu-og-set-tab[aria-current="true"] svg {
+  color: var(--theme-accent);
+}
+
+.shubhu-og-settings .shubhu-og-set-card {
+  background: var(--og-set-card);
+  border: 1px solid var(--og-set-line);
+  border-radius: 18px;
+  padding: 14px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 14px 30px -24px rgba(0, 0, 0, 0.9);
+}
+
+.shubhu-og-settings .shubhu-og-set-cardhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.shubhu-og-settings .shubhu-og-set-cardhead h2 {
+  font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+}
+
+.shubhu-og-settings .shubhu-og-set-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--og-set-line);
+  background: var(--og-set-tile);
+  color: #b6b6bf;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.shubhu-og-settings .shubhu-og-set-themes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.shubhu-og-settings .shubhu-og-set-theme {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  background: var(--og-set-tile);
+  border: 1px solid var(--og-set-line);
+  border-radius: 14px;
+  padding: 8px;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.shubhu-og-settings .shubhu-og-set-theme.is-active {
+  background: var(--og-set-accent-soft);
+  border-color: var(--og-set-accent-line);
+}
+
+.shubhu-og-settings .shubhu-og-set-swatch {
+  position: relative;
+  display: block;
+  height: 62px;
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.shubhu-og-settings .shubhu-og-set-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--theme-accent);
+  color: var(--theme-accent-contrast);
+}
+
+.shubhu-og-settings .shubhu-og-set-theme-name {
+  padding: 0 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #c7c7c7;
+}
+
+.shubhu-og-settings .shubhu-og-set-theme.is-active .shubhu-og-set-theme-name {
+  color: #ffffff;
+}
+
+.shubhu-og-settings .shubhu-og-set-theme.shubhu-og-set-theme-og {
+  margin-top: 12px;
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.shubhu-og-settings .shubhu-og-set-theme.shubhu-og-set-theme-og .shubhu-og-set-swatch {
+  height: 48px;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.shubhu-og-settings .shubhu-og-set-theme.shubhu-og-set-theme-og .shubhu-og-set-theme-name {
+  flex: none;
+  padding-right: 4px;
+}
+
+.shubhu-og-settings .shubhu-og-set-rows {
+  margin-top: 12px;
+  border-top: 1px solid var(--og-set-line-soft);
+  padding-top: 2px;
+  display: flex;
+  flex-direction: column;
+}
+
+.shubhu-og-settings .shubhu-og-set-rows-flat {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.shubhu-og-settings .shubhu-og-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--og-set-line-soft);
+}
+
+.shubhu-og-settings .shubhu-og-set-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.shubhu-og-settings .shubhu-og-set-row-pad {
+  border-bottom: 0;
+  padding: 2px 0;
+  min-height: 40px;
+}
+
+.shubhu-og-settings .shubhu-og-set-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e2e7;
+  white-space: nowrap;
+}
+
+.shubhu-og-settings .shubhu-og-set-muted {
+  font-size: 11.5px;
+  color: #a1a1aa;
+  text-align: right;
+}
+
+/* Colour dropdown: pill trigger + floating menu (replaces the native select). */
+.shubhu-og-settings .shubhu-og-set-picker {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.shubhu-og-settings .shubhu-og-set-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 10px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--og-set-line);
+  background: var(--og-set-tile);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.shubhu-og-settings .shubhu-og-set-select:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.shubhu-og-settings .shubhu-og-set-select[aria-expanded="true"] {
+  border-color: var(--og-set-accent-line);
+  background: var(--og-set-accent-soft);
+}
+
+.shubhu-og-settings .shubhu-og-set-select > svg {
+  opacity: 0.65;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.shubhu-og-settings .shubhu-og-set-select[aria-expanded="true"] > svg {
+  opacity: 1;
+  transform: rotate(180deg);
+}
+
+.shubhu-og-settings .shubhu-og-set-select-value {
+  white-space: nowrap;
+}
+
+.shubhu-og-settings .shubhu-og-set-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  min-width: 176px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #24242b;
+  box-shadow:
+    0 22px 44px -14px rgba(0, 0, 0, 0.9),
+    0 4px 12px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transform-origin: top right;
+  animation: shubhu-og-set-menu-in 0.16s ease-out both;
+}
+
+@keyframes shubhu-og-set-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.shubhu-og-settings .shubhu-og-set-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 38px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #d4d4dc;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.shubhu-og-settings .shubhu-og-set-option:hover,
+.shubhu-og-settings .shubhu-og-set-option:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.shubhu-og-settings .shubhu-og-set-option[aria-selected="true"] {
+  background: var(--og-set-accent-soft);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--og-set-accent-line);
+}
+
+.shubhu-og-settings .shubhu-og-set-option-name {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.shubhu-og-settings .shubhu-og-set-option > svg {
+  flex: none;
+  color: var(--theme-accent);
+}
+
+.shubhu-og-settings .shubhu-og-set-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  flex: none;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.18);
+}
+
+.shubhu-og-settings .shubhu-og-set-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--og-set-line);
+  background: var(--og-set-tile);
+}
+
+.shubhu-og-settings .shubhu-og-set-seg-wide {
+  display: flex;
+  width: 100%;
+  border-radius: 12px;
+}
+
+.shubhu-og-settings .shubhu-og-set-seg button {
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #9a9a9a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+.shubhu-og-settings .shubhu-og-set-seg-wide button {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 9px;
+  padding: 0 6px;
+}
+
+.shubhu-og-settings .shubhu-og-set-seg button[aria-pressed="true"] {
+  background: var(--og-set-accent-soft);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--og-set-accent-line);
+}
+
+.shubhu-og-settings .shubhu-og-set-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 42px;
+  height: 24px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--og-set-line);
+  background: #2c2c35;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.shubhu-og-settings .shubhu-og-set-switch > span {
+  position: absolute;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #a6a6b0;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.shubhu-og-settings .shubhu-og-set-switch.is-on {
+  background: var(--og-set-accent-soft);
+  border-color: var(--og-set-accent-line);
+}
+
+.shubhu-og-settings .shubhu-og-set-switch.is-on > span {
+  transform: translateX(18px);
+  background: var(--theme-accent);
+}
+
+.shubhu-og-settings .shubhu-og-set-input {
+  background: var(--og-set-tile);
+  border: 1px solid var(--og-set-line);
+  border-radius: 12px;
+  outline: none;
+}
+
+.shubhu-og-settings .shubhu-og-set-input:focus {
+  border-color: var(--og-set-accent-line);
+}
+
+.shubhu-og-settings .shubhu-og-set-btn-primary {
+  border: 0;
+  border-radius: 12px;
+  background: var(--theme-accent);
+  color: var(--theme-accent-contrast);
+}
+
+.shubhu-og-settings .shubhu-og-set-btn-ghost {
+  border: 1px solid var(--og-set-line);
+  border-radius: 12px;
+  background: transparent;
+  color: #a3a3a3;
+}
+
+.shubhu-og-settings .shubhu-og-set-btn-small {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--og-set-accent-line);
+  background: var(--og-set-accent-soft);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.shubhu-og-settings .shubhu-og-set-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 4px;
+  color: #8a8a94;
+  font-size: 11px;
+}
+
+.shubhu-og-settings .shubhu-og-set-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #a1a1aa;
+}
+
+/* Advanced settings: unlocked card entrance + squash toggle feedback. */
+.shubhu-og-settings .shubhu-og-adv-in {
+  animation: shubhu-og-adv-in 0.46s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  transform-origin: center top;
+}
+
+.shubhu-og-settings .shubhu-og-adv-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--og-set-line-soft);
+}
+
+.shubhu-og-settings .shubhu-og-set-switch.is-squashing {
+  animation: shubhu-og-squash 0.46s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: center;
+}
+
+@keyframes shubhu-og-adv-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94, 0.9);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(0) scale(1.02, 1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shubhu-og-squash {
+  0% {
+    transform: scale(1, 1);
+  }
+  28% {
+    transform: scale(1.16, 0.74);
+  }
+  54% {
+    transform: scale(0.86, 1.18);
+  }
+  78% {
+    transform: scale(1.06, 0.94);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+/* Speed dial cards re-enter softly when Shuffle swaps the 8 songs. */
+.shubhu-og-speed-card {
+  animation: shubhu-og-card-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes shubhu-og-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.shubhu-og-press {
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.shubhu-og-press:active {
+  transform: scale(0.97);
+  opacity: 0.92;
+}
+
+.shubhu-og-shelf-enter {
+  animation: shubhu-og-fade 0.24s ease both;
+}
+
+@keyframes shubhu-og-fade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shubhu-og-tab,
+  .shubhu-og-tab-pill,
+  .shubhu-og-press,
+  .shubhu-og-dock-fab,
+  .shubhu-og-navbar,
+  .shubhu-og-search-btn,
+  .shubhu-og-search-btn svg,
+  .shubhu-og-minibar,
+  .shubhu-og-minibar-cover,
+  .shubhu-og-minibar-title,
+  .shubhu-og-minibar-artist,
+  .shubhu-og-minibar-play,
+  .shubhu-og-minibar-next,
+  [data-theme="og"] .shubhu-mobile-mini-dock {
+    transition: none;
+  }
+  .shubhu-og-wave > span {
+    animation: none;
+  }
+  .shubhu-og-shelf-enter,
+  .shubhu-og-speed-card,
+  .shubhu-og-settings .shubhu-og-adv-in,
+  .shubhu-og-settings .shubhu-og-set-switch.is-squashing,
+  .shubhu-og-settings .shubhu-og-set-menu {
+    animation: none;
+  }
+  .shubhu-og-settings .shubhu-og-set-select > svg {
+    transition: none;
+  }
+}
+
+/* ── Live radio ─────────────────────────────────────────────────────────── */
+.radio-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2px;
+  height: 11px;
+  width: 12px;
+  flex-shrink: 0;
+  color: currentColor;
+}
+.radio-eq > i {
+  display: block;
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 999px;
+  background: currentColor;
+  transform-origin: bottom;
+  height: 35%;
+  animation: radio-eq-bounce 900ms ease-in-out infinite;
+}
+.radio-eq > i:nth-child(2) {
+  animation-delay: -300ms;
+}
+.radio-eq > i:nth-child(3) {
+  animation-delay: -600ms;
+}
+.radio-eq[data-on="false"] > i {
+  animation: none;
+  height: 35%;
+  opacity: 0.55;
+}
+@keyframes radio-eq-bounce {
+  0%,
+  100% {
+    height: 30%;
+  }
+  50% {
+    height: 100%;
+  }
+}
+.radio-seek-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(var(--theme-accent-rgb), 0.14) 0%,
+    rgba(var(--theme-accent-rgb), 0.62) 32%,
+    rgba(var(--theme-accent-rgb), 0.24) 62%,
+    rgba(var(--theme-accent-rgb), 0.12) 100%
+  );
+  background-size: 220% 100%;
+  animation: radio-live-sheen 2.8s linear infinite;
+}
+@keyframes radio-live-sheen {
+  0% {
+    background-position: 130% 0;
+  }
+  100% {
+    background-position: -110% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .radio-eq > i,
+  .radio-seek-shimmer {
+    animation: none;
+  }
+  .radio-eq[data-on="false"] > i {
+    animation: none;
+  }
+}
+
+/* Dark ink tokens for the immersion radio full-screen player (keeps the
+   current theme's accent, but forces light-on-dark utilities like the song
+   full-screen does under legacy-dark, without replacing the accent). */
+.radio-dark-region {
+  --color-white: #ffffff;
+  --color-white-rgb: 255, 255, 255;
+  --color-black: #000000;
+  --color-black-rgb: 0, 0, 0;
+  --color-neutral-950: #0a0a0a;
+  --color-neutral-900: #171717;
+  --color-neutral-800: #262626;
+  --color-neutral-700: #404040;
+  --color-neutral-600: #525252;
+  --color-neutral-500: #737373;
+  --color-neutral-400: #a3a3a3;
+  --color-neutral-300: #d4d4d4;
+  --color-neutral-200: #e5e5e5;
+  --color-neutral-100: #f5f5f5;
+  --color-neutral-50: #fafafa;
+  --theme-slider-track: rgba(255, 255, 255, 0.16);
+  color-scheme: dark;
+  color: #ffffff;
+}
+
+/* Phone full-screen lyrics opening: the tap on the single lyric line grows
+   into the full lyrics view with a soft shared-line morph and upward bloom. */
+::view-transition-group(root) {
+  animation-duration: 620ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+  animation: shubhuMpVtOldRoot 420ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+::view-transition-new(root) {
+  animation: shubhuMpVtNewRoot 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+::view-transition-group(shubhu-mp-lyric-morph) {
+  animation-duration: 700ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  z-index: 2;
+}
+::view-transition-old(shubhu-mp-lyric-morph),
+::view-transition-new(shubhu-mp-lyric-morph) {
+  mix-blend-mode: normal;
+  width: 100%;
+  height: 100%;
+}
+::view-transition-old(shubhu-mp-lyric-morph) {
+  animation: shubhuMpVtMorphOut 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+::view-transition-new(shubhu-mp-lyric-morph) {
+  animation: shubhuMpVtMorphIn 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes shubhuMpVtOldRoot {
+  from { opacity: 1; filter: blur(0); transform: scale(1); }
+  to { opacity: 0; filter: blur(8px); transform: scale(0.975); }
+}
+@keyframes shubhuMpVtNewRoot {
+  from { opacity: 0; filter: blur(10px); transform: translateY(20px) scale(0.97); }
+  to { opacity: 1; filter: blur(0); transform: none; }
+}
+@keyframes shubhuMpVtMorphOut {
+  0% { opacity: 1; filter: blur(0); }
+  55% { opacity: 0; filter: blur(4px); }
+  100% { opacity: 0; }
+}
+@keyframes shubhuMpVtMorphIn {
+  0% { opacity: 0; filter: blur(6px); }
+  30% { opacity: 0.9; }
+  100% { opacity: 1; filter: blur(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root),
+  ::view-transition-old(shubhu-mp-lyric-morph),
+  ::view-transition-new(shubhu-mp-lyric-morph) {
+    animation: none;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Phone-only motion upgrades. Every rule below sits inside the phone media
+   query, so the desktop/laptop layout and animations stay exactly the same.
+   ══════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 639.98px) and (prefers-reduced-motion: no-preference) {
+  /* Phone Home: soft focus-in on open, then quiet staggered section reveal. */
+  .shubhu-mobile-home {
+    animation: shubhuAppFocusIn 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .shubhu-mobile-home > div.relative > * {
+    animation: shubhuHomeSectionIn 560ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+  }
+  .shubhu-mobile-home > div.relative > *:nth-child(2) { animation-delay: 170ms; }
+  .shubhu-mobile-home > div.relative > *:nth-child(3) { animation-delay: 230ms; }
+  .shubhu-mobile-home > div.relative > *:nth-child(4) { animation-delay: 290ms; }
+  .shubhu-mobile-home > div.relative > *:nth-child(5) { animation-delay: 340ms; }
+
+  /* Home mix cards: small press depth, cover breathes in a little. */
+  .shubhu-mix-card {
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
+  }
+  .shubhu-mix-card img {
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .shubhu-mix-card:active {
+    transform: scale(0.97) translateY(1px);
+  }
+  .shubhu-mix-card:active img {
+    transform: scale(1.24);
+  }
+
+  /* Search filters: no bounce or re-entry animation when a chip is tapped. */
+  .shubhu-search-chip {
+    animation: none;
+  }
+
+  /* Bottom nav: the sliding pill eases with a light spring, and the active
+     icon gives a small bounce when the tab becomes selected. */
+  .shubhu-glow-slider {
+    transition: transform 0.52s cubic-bezier(0.34, 1.4, 0.64, 1);
+  }
+  .shubhu-glow-item svg {
+    transform-origin: center;
+  }
+  .shubhu-glow-item:active svg {
+    transform: scale(0.82);
+  }
+  .shubhu-glow-item.active svg {
+    animation: shubhuNavIconPop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  /* Mini player: artwork and title crossfade on song change, play/pause morph. */
+  .shubhu-mini-art {
+    animation: shubhuMiniArtIn 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .shubhu-mini-meta {
+    animation: shubhuMiniMetaIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .shubhu-mini-playIcon {
+    animation: shubhuMiniPlayMorph 300ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+}
+
+@keyframes shubhuAppFocusIn {
+  from { opacity: 0; filter: blur(10px) brightness(0.72); transform: scale(1.012); }
+  to { opacity: 1; filter: blur(0) brightness(1); transform: none; }
+}
+@keyframes shubhuHomeSectionIn {
+  from { opacity: 0; translate: 0 18px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes shubhuNavIconPop {
+  0% { transform: translateY(3px) scale(0.72); }
+  45% { transform: translateY(-3px) scale(1.2); }
+  75% { transform: translateY(1px) scale(0.96); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes shubhuMiniArtIn {
+  from { opacity: 0; scale: 0.86; filter: blur(4px); }
+  to { opacity: 1; scale: 1; filter: blur(0); }
+}
+@keyframes shubhuMiniMetaIn {
+  from { opacity: 0; translate: 0 6px; filter: blur(2px); }
+  to { opacity: 1; translate: 0 0; filter: blur(0); }
+}
+@keyframes shubhuMiniPlayMorph {
+  from { opacity: 0; scale: 0.55; rotate: -35deg; }
+  to { opacity: 1; scale: 1; rotate: 0deg; }
+}
+
+/* Phone OG Home also gets the soft focus-in and section reveal on open. */
+@media (max-width: 639.98px) and (prefers-reduced-motion: no-preference) {
+  .shubhu-og-home {
+    animation: shubhuAppFocusIn 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .shubhu-og-home > header,
+  .shubhu-og-home > section {
+    animation: shubhuHomeSectionIn 560ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+  }
+  .shubhu-og-home > header { animation-delay: 80ms; }
+  .shubhu-og-home > section:nth-of-type(2) { animation-delay: 170ms; }
+  .shubhu-og-home > section:nth-of-type(3) { animation-delay: 230ms; }
+  .shubhu-og-home > section:nth-of-type(4) { animation-delay: 290ms; }
+  .shubhu-og-home > section:nth-of-type(n + 5) { animation-delay: 340ms; }
+}
+
+/* OG phone dock: active tab icon bounces, press gives a small squeeze. */
+@media (max-width: 639.98px) and (prefers-reduced-motion: no-preference) {
+  .shubhu-og-tab svg,
+  .shubhu-og-search-btn svg {
+    transform-origin: center;
+  }
+  .shubhu-og-tab:active svg,
+  .shubhu-og-search-btn:active svg {
+    transform: scale(0.82);
+  }
+  .shubhu-og-tab.active svg,
+  .shubhu-og-search-btn.active svg {
+    animation: shubhuNavIconPop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+}

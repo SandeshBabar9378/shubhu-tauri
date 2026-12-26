@@ -1,0 +1,291 @@
+/* Phone-only 3-dot song sheet: big cover, 4 round quick actions, then the
+   remaining list rows. Drag the top area up (or tap the grab bar) to expand. */
+
+@media (max-width: 639px) {
+  .shubhu-sheet2-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+
+  .shubhu-sheet2-scrim {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: rgba(0, 0, 0, 0.62);
+    cursor: default;
+    animation: shubhu-sheet2-fade 180ms ease both;
+  }
+
+  .shubhu-sheet2-panel {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 480px;
+    height: auto;
+    max-height: 47vh;
+    margin: 0 auto;
+    overflow: hidden;
+    border-radius: 26px 26px 0 0;
+    background: #1c1c1e;
+    color: #fff;
+    font-family: var(--font-sans);
+    box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.6);
+    transition: max-height 420ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: max-height;
+    animation: shubhu-sheet2-up 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  /* Expanded height follows the content itself: the sheet only grows as far
+     as the last row needs, so no blank area is left at the bottom. */
+  .shubhu-sheet2-panel.is-expanded {
+    max-height: 80vh;
+  }
+
+  .shubhu-sheet2-top {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0 20px 4px;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .shubhu-sheet2-grab {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 28px;
+    padding: 8px 0 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .shubhu-sheet2-grab span {
+    display: block;
+    width: 42px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .shubhu-sheet2-thumb {
+    flex: 0 0 auto;
+    width: 114px;
+    height: 114px;
+    margin-top: 4px;
+    overflow: hidden;
+    border-radius: 14px;
+    background: #2a2a2c;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      height 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      border-radius 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .shubhu-sheet2-panel.is-expanded .shubhu-sheet2-thumb {
+    width: 90px;
+    height: 90px;
+    margin-top: 0;
+    border-radius: 11px;
+  }
+
+  .shubhu-sheet2-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .shubhu-sheet2-title {
+    display: -webkit-box;
+    margin: 12px 0 0;
+    overflow: hidden;
+    color: #fff;
+    font-size: 19px;
+    font-weight: 800;
+    line-height: 1.24;
+    letter-spacing: -0.01em;
+    text-align: center;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .shubhu-sheet2-panel.is-expanded .shubhu-sheet2-title {
+    margin-top: 8px;
+    font-size: 17.5px;
+  }
+
+  .shubhu-sheet2-artist {
+    max-width: 100%;
+    margin: 5px 0 0;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.58);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.3;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-sheet2-actions {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    width: 100%;
+    max-width: 320px;
+    margin: 14px auto 4px;
+  }
+
+  .shubhu-sheet2-action {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: #fff;
+    font-family: var(--font-sans);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .shubhu-sheet2-actionIcon {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    background: #2b2c30;
+    color: #fff;
+    transition: background-color 160ms ease, transform 160ms ease;
+  }
+
+  .shubhu-sheet2-action:active .shubhu-sheet2-actionIcon {
+    transform: scale(0.94);
+    background: #36373c;
+  }
+
+  .shubhu-sheet2-actionIcon svg {
+    width: 23px;
+    height: 23px;
+    stroke-width: 1.9;
+  }
+
+  .shubhu-sheet2-action.is-liked .shubhu-sheet2-actionIcon {
+    color: var(--theme-accent, #ff4d6d);
+  }
+
+  .shubhu-sheet2-actionLabel {
+    max-width: 100%;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.86);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .shubhu-sheet2-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-top: 2px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .shubhu-sheet2-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shubhu-sheet2-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    min-height: 52px;
+    padding: 0 24px;
+    border: 0;
+    background: transparent;
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .shubhu-sheet2-row + .shubhu-sheet2-row::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 22px;
+    left: 60px;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .shubhu-sheet2-row:active {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .shubhu-sheet2-row svg {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    color: rgba(255, 255, 255, 0.78);
+    stroke-width: 1.8;
+  }
+
+  .shubhu-sheet2-row span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @keyframes shubhu-sheet2-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes shubhu-sheet2-up {
+    from {
+      transform: translateY(30px);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .shubhu-sheet2-scrim,
+    .shubhu-sheet2-panel {
+      animation: none;
+      transition: none;
+    }
+  }
+}
