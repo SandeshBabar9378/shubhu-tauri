@@ -82,13 +82,35 @@ jobs:
               print(f"Patched {target} ({package_line})")
           PY
 
-      - name: Patch Android manifest (media services)
+      - name: Patch Android manifest (permissions + media services)
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
           text = manifest.read_text()
+
+          # Audio access is version-aware:
+          #   Android 10-12 (API 29-32): READ_EXTERNAL_STORAGE
+          #   Android 13+   (API 33+):   READ_MEDIA_AUDIO
+          # No WRITE_EXTERNAL_STORAGE, no image/video media permissions and no
+          # MANAGE_EXTERNAL_STORAGE are declared or requested.
+          text = re.sub(
+              r'\s*<uses-permission[^>]*android:name="android\.permission\.(READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_AUDIO|READ_MEDIA_IMAGES|READ_MEDIA_VIDEO)"[^>]*/>',
+              "",
+              text,
+          )
+          audio_perms = [
+              '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+              '    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
+          ]
+          text = text.replace(
+              "<application",
+              "\n".join(audio_perms) + "\n    <application",
+              1,
+          )
+
           perms = [
               "android.permission.FOREGROUND_SERVICE",
               "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
@@ -121,7 +143,10 @@ jobs:
           if "ShubhuPlaybackService" not in text:
               text = text.replace("</application>", services + "    </application>", 1)
           manifest.write_text(text)
-          print("Patched AndroidManifest.xml with playback/download services")
+          print("Patched AndroidManifest.xml with audio permissions + playback/download services")
+          for line in text.splitlines():
+              if "uses-permission" in line:
+                  print(" ", line.strip())
           PY
 
       - name: Setup Android signing

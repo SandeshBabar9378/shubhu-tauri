@@ -25,6 +25,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -77,6 +78,13 @@ private const val NOTIF_DOWNLOADS = 9502
 
 class MainActivity : TauriActivity() {
   private var shubhuWebView: WebView? = null
+  // Registered before STARTED so the result is delivered even if Android
+  // recreates the activity while its runtime permission dialog is showing.
+  private val audioPermissionLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    ShubhuAudioAccess.onPermissionResult(this, granted)
+  }
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
@@ -86,6 +94,7 @@ class MainActivity : TauriActivity() {
     // and resolves YouTube stream URLs from the phone's own IP address.
     webView.addJavascriptInterface(ShubhuNativeBridge(this), "ShubhuNative")
     ShubhuPublicStorage.attachWebView(webView)
+    ShubhuAudioAccess.attachWebView(webView)
     Log.i(NATIVE_TAG, "onWebViewCreate: ShubhuNative bridge attached")
   }
 
@@ -111,12 +120,18 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     keepWebViewAlive()
+    // Recheck the real Android permission on every resume (for example after
+    // granting/revoking it in Android Settings).
+    Handler(Looper.getMainLooper()).post {
+      if (!isFinishing && !isDestroyed) ShubhuAudioAccess.onResume(this)
+    }
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Allow chrome://inspect over USB (adb) so the WebView state can be
     // inspected while debugging the app on a real device.
     WebView.setWebContentsDebuggingEnabled(true)
+    ShubhuAudioAccess.registerLauncher(audioPermissionLauncher)
     YtResolver.init(applicationContext)
     Thread({ YtResolver.prewarm() }, "shubhu-yt-warm").start()
 
@@ -143,13 +158,12 @@ class MainActivity : TauriActivity() {
     }
     ViewCompat.requestApplyInsets(content)
 
-    // Public Music folder setup via the Storage Access Framework. No
-    // traditional storage permission is requested: Android's own folder
-    // picker grants access to Internal storage/Music, then Shubhu creates
-    // Music/Shubhu/{Playlists,Liked Songs,Downloads,Podcasts}. The one-time
-    // explanation is skipped on later launches if access was already handled.
+    // Normal audio access uses Android's own runtime permission dialog:
+    // READ_EXTERNAL_STORAGE on Android 10-12 and READ_MEDIA_AUDIO on Android
+    // 13+. The SAF folder picker (ShubhuPublicStorage) is kept only as an
+    // explicit optional fallback and is never launched automatically.
     Handler(Looper.getMainLooper()).postDelayed({
-      if (!isFinishing && !isDestroyed) ShubhuPublicStorage.onLaunch(this)
+      if (!isFinishing && !isDestroyed) ShubhuAudioAccess.onLaunch(this)
     }, 1500L)
   }
 
@@ -1329,6 +1343,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     Log.i(NATIVE_TAG, "initialize() called")
     requestNotificationPermission()
     ShubhuPlayer.ensure(appContext)
+    ShubhuAudioAccess.onJsReady(activity)
     ok(stateJson())
   }
 
@@ -1408,10 +1423,95 @@ class ShubhuNativeBridge(private val activity: Activity) {
     }
   }
 
-  // ── Public Music folder (Storage Access Framework) ───────────────────────
-  // No READ/WRITE_EXTERNAL_STORAGE or MANAGE_EXTERNAL_STORAGE permission is
-  // needed. Android's folder picker grants a persistable tree permission for
-  // Internal storage/Music and the app creates its own folders inside it.
+  // ── Local music access (runtime audio permission + MediaStore scanner) ───
+  // Android 10-12 uses READ_EXTERNAL_STORAGE; Android 13+ uses
+  // READ_MEDIA_AUDIO. The only permission dialog shown here is Android's own.
+  // No SAF folder picker is opened during normal permission or scanning.
+
+  @JavascriptInterface
+  fun checkAudioPermission(): String = try {
+    ShubhuAudioAccess.checkFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not check audio permission")
+  }
+
+  @JavascriptInterface
+  fun requestAudioPermission(): String = try {
+    ShubhuAudioAccess.requestFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not request audio permission")
+  }
+
+  @JavascriptInterface
+  fun openAudioPermissionSettings(): String = try {
+    ShubhuAudioAccess.openSettingsFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not open app settings")
+  }
+
+  @JavascriptInterface
+  fun scanLocalMusic(): String = try {
+    ShubhuAudioAccess.scanFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not scan local music")
+  }
+
+  @JavascriptInterface
+  fun rescanLocalMusic(): String = try {
+    ShubhuAudioAccess.scanFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not rescan local music")
+  }
+
+  @JavascriptInterface
+  fun getStorageStatus(): String = try {
+    ShubhuAudioAccess.storageStatusFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not read storage status")
+  }
+
+  @JavascriptInterface
+  fun getLastScanResult(): String = try {
+    ShubhuAudioScanner.lastResult()?.toString()
+      ?: JSONObject()
+        .put("ok", false)
+        .put("errorCode", "no_scan")
+        .put("error", "Local music has not been scanned yet.")
+        .put("songs", org.json.JSONArray())
+        .put("count", 0)
+        .toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not read the last scan result")
+  }
+
+  /**
+   * Future-ready public export for an already stored offline download. Saves
+   * into Music/Shubhu/<category>/... through MediaStore (RELATIVE_PATH) without
+   * SAF. Existing offline copy is left untouched.
+   */
+  @JavascriptInterface
+  fun exportDownloadedAudio(
+    trackId: String?,
+    title: String?,
+    category: String?,
+    folder: String?,
+    mimeType: String?,
+  ): String = try {
+    ShubhuPublicDownloads.publishOfflineCopy(
+      appContext,
+      trackId.orEmpty(),
+      title?.trim().orEmpty().ifEmpty { "Song" },
+      category.orEmpty(),
+      folder,
+      mimeType,
+    ).toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not save the song in public storage")
+  }
+
+  // ── Public Music folder (optional Storage Access Framework fallback) ─────
+  // Kept only for explicit advanced folder operations. The normal audio
+  // permission and MediaStore scanning flow never launches this picker.
 
   @JavascriptInterface
   fun publicStorageStatus(): String = try {
@@ -1612,13 +1712,34 @@ class ShubhuNativeBridge(private val activity: Activity) {
 
   @JavascriptInterface
   fun finishDownload(jobId: String?): String {
-    val state = downloads.remove(safeJobId(jobId)) ?: return JSONObject().put("ok", true).toString()
+    val id = safeJobId(jobId)
+    val state = downloads.remove(id) ?: return JSONObject().put("ok", true).toString()
+    val wasDone = state.status == "done" && !state.cancelled
+    val tempFile = state.file
     state.cancelled = true
     if (state.status == "running" || state.status == "done") state.status = "done"
     runCatching { state.connection?.disconnect() }
-    runCatching { state.file?.delete() }
     state.file = null
-    return JSONObject().put("ok", true).toString()
+    // Keep the existing download flow working: the frontend has already read
+    // the temp file in chunks before calling finishDownload. Now publish the
+    // same completed file into public Music/Shubhu/Downloads/<Song>/ via
+    // MediaStore, then remove the app-private temp copy so no duplicate
+    // permanent copy is kept. The public copy survives uninstall.
+    var publicResult: JSONObject? = null
+    if (wasDone && tempFile != null && tempFile.exists() && tempFile.length() >= 1024L) {
+      publicResult = ShubhuPublicDownloads.publishDownload(
+        appContext,
+        downloadTitles[id] ?: "Song",
+        tempFile,
+        state.mimeType,
+      )
+      Log.i(NATIVE_TAG, "finishDownload id=$id public=${publicResult.optBoolean("ok")} path=${publicResult.optString("publicPath")} error=${publicResult.optString("error")}")
+    }
+    runCatching { tempFile?.delete() }
+    return JSONObject()
+      .put("ok", true)
+      .apply { if (publicResult != null) put("public", publicResult) }
+      .toString()
   }
 
   @JavascriptInterface
