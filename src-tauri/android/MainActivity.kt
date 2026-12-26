@@ -1245,7 +1245,7 @@ class ShubhuDownloadService : Service() {
  * It drives the native Media3 player directly and resolves/downloads audio
  * with the phone's own network (no CORS, no datacenter IP issues).
  */
-object ShubhuNativeBridge(private val activity: Activity) {
+class ShubhuNativeBridge(private val activity: Activity) {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val appContext: Context get() = activity.applicationContext
 
