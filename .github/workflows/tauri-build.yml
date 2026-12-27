@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "src-tauri/**"
+      - "src/**"
       - ".github/workflows/tauri-build.yml"
       - "package.json"
       - "package-lock.json"
