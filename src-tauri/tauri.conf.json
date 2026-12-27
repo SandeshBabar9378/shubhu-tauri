@@ -5,7 +5,7 @@
   "identifier": "com.shubhu.music",
   "build": {
     "beforeBuildCommand": "node scripts/build-offline.mjs",
-    "frontendDist": "out"
+    "frontendDist": "../out"
   },
   "app": {
     "windows": [
