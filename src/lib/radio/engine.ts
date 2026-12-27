@@ -2,6 +2,7 @@
 
 import type Hls from "hls.js";
 import type { RadioEngineStatus, RadioStation } from "./types";
+import { resolveAssetUrl } from "../offlineRuntime";
 
 /**
  * Live radio playback engine. Completely separate from the song transport:
@@ -37,7 +38,7 @@ export function radioPlaybackUrl(station: Pick<RadioStation, "codec" | "streamUr
   try {
     const parsed = new URL(station.streamUrl);
     if (parsed.protocol === "https:" && PROXY_HLS_HOSTS.has(parsed.hostname.toLowerCase())) {
-      return `/api/radio/stream?url=${encodeURIComponent(station.streamUrl)}`;
+      return resolveAssetUrl(`/api/radio/stream?url=${encodeURIComponent(station.streamUrl)}`);
     }
   } catch {
     /* fall through to the direct URL */

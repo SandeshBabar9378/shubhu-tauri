@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/lib/appRouter";
 import { Radio, GripVertical, Maximize2, Minimize2 } from "lucide-react";
 import { useJam } from "@/context/JamContext";
 import { JamConsole } from "@/components/jam/JamConsole";

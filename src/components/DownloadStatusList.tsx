@@ -2,10 +2,11 @@
 
 import { usePlayer } from "@/context/PlayerContext";
 import type { Track } from "@/lib/types";
+import { downloadCompletionLabel } from "@/lib/downloadManager";
 
 /** Compact per-song status shown under album/playlist download actions on mobile. */
 export function DownloadStatusList({ tracks }: { tracks: Track[] }) {
-  const { offlineIds, downloadJobs, currentTrack, isPlaying } = usePlayer();
+  const { offlineIds, downloadJobs, downloadRecords, currentTrack, isPlaying } = usePlayer();
   if (tracks.length === 0) return null;
 
   return (
@@ -16,10 +17,11 @@ export function DownloadStatusList({ tracks }: { tracks: Track[] }) {
       <div className="space-y-1">
         {tracks.map((track) => {
           const job = downloadJobs.find((item) => item.id === track.id);
+          const storage = job?.publicStorage ?? downloadRecords.find((item) => item.id === track.id)?.publicStorage;
           const offline = offlineIds.has(track.id);
           const isCurrent = currentTrack?.id === track.id;
           const label = offline
-            ? "Downloaded"
+            ? downloadCompletionLabel(storage)
             : job?.status === "downloading"
               ? job.total > 0
                 ? `Downloading ${Math.round((job.loaded / job.total) * 100)}%`

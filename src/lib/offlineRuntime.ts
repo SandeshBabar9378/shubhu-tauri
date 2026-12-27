@@ -17,6 +17,7 @@
  */
 
 export const REMOTE_API_ORIGIN = "https://s-rust-rho.vercel.app";
+const bundledBuild = process.env.NEXT_PUBLIC_SHUBHU_BUNDLED === "1";
 
 type TauriFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -47,29 +48,29 @@ export function isTauriShell(): boolean {
 
 /** True when the app is running from the bundled shell (not a remote URL). */
 export function isBundledShell(): boolean {
-  return isTauriShell();
+  if (typeof window === "undefined") return false;
+  return isTauriShell() && (
+    window.location.hostname === "tauri.localhost" ||
+    window.location.protocol === "tauri:" ||
+    window.location.protocol === "asset:"
+  );
 }
 
 function shellReportsOffline(): boolean {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
-  if (typeof document !== "undefined" && document.documentElement.dataset.shubhuOffline === "1") {
-    return true;
-  }
-  return false;
+  // The health check itself must be able to recover an API outage.
+  return typeof navigator !== "undefined" && navigator.onLine === false;
 }
 
 /** Convert an app-relative API path to an absolute URL when bundled. */
 export function resolveApiUrl(path: string): string {
-  if (!isTauriShell()) return path;
+  if (!bundledBuild && !isBundledShell()) return path;
   if (!path.startsWith("/api/")) return path;
   return `${REMOTE_API_ORIGIN}${path}`;
 }
 
 /** Rewrite `/api/image?...` URLs for the bundled shell; web keeps them. */
 export function resolveAssetUrl(url: string): string {
-  if (!url || !isTauriShell()) return url;
-  if (url.startsWith("/api/")) return `${REMOTE_API_ORIGIN}${url}`;
-  return url;
+  return resolveApiUrl(url);
 }
 
 export class OfflineRequestError extends Error {
@@ -93,41 +94,62 @@ export function isOfflineRequestError(error: unknown): boolean {
 
 let fetchInstalled = false;
 let imageFallbackInstalled = false;
-let bootstrapped = false;
+export class ApiResponseError extends Error {
+  readonly status: number;
+
+  constructor(status: number, path: string) {
+    super(`Unexpected response from ${path} (HTTP ${status}).`);
+    this.name = "ApiResponseError";
+    this.status = status;
+  }
+}
+
+function validateApiResponse(response: Response, path: string, method: string): Response {
+  if (method === "HEAD" || [204, 205, 304].includes(response.status)) return response;
+  const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || "";
+  const json = type === "application/json" || type.endsWith("+json");
+  const valid = json || (response.ok && (
+    ((path === "/api/image" || path === "/api/radio/favicon") && type.startsWith("image/")) ||
+    (path === "/api/download" && (type.startsWith("audio/") || type === "application/octet-stream" || type === "video/webm")) ||
+    (path === "/api/radio/stream" && (
+      /^(audio|video)\//.test(type) || type.includes("mpegurl") || type === "application/octet-stream"
+    ))
+  ));
+  if (valid) return response;
+  void response.body?.cancel().catch(() => {});
+  throw new ApiResponseError(response.status, path);
+}
 
 function installFetchInterceptor() {
   if (fetchInstalled || typeof window === "undefined" || typeof window.fetch !== "function") return;
-  if (!isTauriShell()) return;
+  if (!isBundledShell()) return;
   fetchInstalled = true;
   const originalFetch = window.fetch.bind(window);
 
-  window.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    let rawUrl = "";
-    if (typeof input === "string") rawUrl = input;
-    else if (input instanceof URL) rawUrl = input.href;
-    else if (input && typeof input === "object" && "url" in input) rawUrl = String(input.url);
-
-    if (rawUrl.startsWith("/api/")) {
-      if (shellReportsOffline()) {
-        return Promise.reject(new OfflineRequestError());
-      }
-      const absolute = `${REMOTE_API_ORIGIN}${rawUrl}`;
-      return loadTauriFetch().then((tauriFetch) => {
-        const nextInit: RequestInit = { ...(init || {}) };
-        if (tauriFetch) {
-          // Strip any credentials mode / signal quirks the plugin may reject.
-          try {
-            return tauriFetch(absolute, nextInit) as unknown as Promise<Response>;
-          } catch {
-            return Promise.reject(new OfflineRequestError());
-          }
-        }
-        return originalFetch(absolute, nextInit);
-      });
+  window.fetch = async (input, init) => {
+    const rawUrl = input instanceof Request ? input.url : String(input);
+    let url: URL;
+    try {
+      url = new URL(rawUrl, window.location.href);
+    } catch {
+      return originalFetch(input, init);
     }
-
-    return originalFetch(input as RequestInfo, init);
-  }) as typeof window.fetch;
+    const local = url.protocol === window.location.protocol && url.host === window.location.host;
+    if (!url.pathname.startsWith("/api/") || (!local && url.origin !== REMOTE_API_ORIGIN)) {
+      return originalFetch(input, init);
+    }
+    if (shellReportsOffline()) throw new OfflineRequestError();
+    const tauriFetch = await loadTauriFetch();
+    if (!tauriFetch) throw new Error("The bundled HTTP transport is unavailable.");
+    const absolute = `${REMOTE_API_ORIGIN}${url.pathname}${url.search}`;
+    // Keep bodies, headers and cancellation for callers using a Request.
+    // The native client's origin-scoped cookie jar manages the session.
+    const request = input instanceof Request
+      ? new Request(absolute, new Request(input, init))
+      : new Request(absolute, init);
+    const response = await tauriFetch(request);
+    return validateApiResponse(response, url.pathname, request.method);
+  };
 }
 
 function installImageFallback() {
@@ -142,11 +164,11 @@ function installImageFallback() {
       const img = target;
       if (img.dataset.shubhuFallbackApplied === "1") return;
       const src = img.currentSrc || img.getAttribute("src") || "";
-      const shouldFallback =
-        src.includes("/api/image") ||
-        (!shellReportsOffline() ? false : /^https?:\/\//i.test(src));
+      const shouldFallback = src.includes("/api/image") || /^https?:\/\//i.test(src);
       if (!shouldFallback) return;
+      if (src.endsWith("/placeholder.svg")) return;
       img.dataset.shubhuFallbackApplied = "1";
+      img.removeAttribute("srcset");
       img.src = "/placeholder.svg";
     },
     true,
@@ -155,8 +177,9 @@ function installImageFallback() {
 
 /** Idempotent bootstrap; safe to call from any client entry. */
 export function installOfflineRuntime(): void {
-  if (bootstrapped || typeof window === "undefined") return;
-  bootstrapped = true;
+  if (!isBundledShell()) return;
   installFetchInterceptor();
   installImageFallback();
 }
+
+installOfflineRuntime();

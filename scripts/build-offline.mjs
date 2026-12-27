@@ -11,30 +11,30 @@
  * the working tree half-moved.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
-import os from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Park outside the project so type-checking and Turbopack never scan the
 // shelved route files while the static export builds.
-const hold = path.join(os.tmpdir(), `shubhu-offline-hold-${process.pid}`);
+// Keep the temporary directory on the same volume so renames also work on Windows.
+const hold = mkdtempSync(path.join(path.dirname(root), ".shubhu-offline-"));
 
-const PARKED_DIRS = [
+const SERVER_ENTRIES = [
   "src/app/api",
-  "src/app/p",
-  "src/app/(app)/album",
-  "src/app/(app)/artist",
-  "src/app/(app)/playlist",
-  "src/app/(app)/podcast",
-  "src/app/(app)/mix",
-  "src/app/(app)/replay",
-  "src/app/(app)/u",
+  "src/app/p/[token]/page.tsx",
+  "src/app/(app)/album/[id]/page.tsx",
+  "src/app/(app)/artist/[id]/page.tsx",
+  "src/app/(app)/playlist/[id]/page.tsx",
+  "src/app/(app)/podcast/[id]/page.tsx",
+  "src/app/(app)/podcast/category/[slug]/page.tsx",
+  "src/app/(app)/podcast/podcaster/[name]/page.tsx",
+  "src/app/(app)/podcast/trending-episodes/page.tsx",
+  "src/app/(app)/mix/[id]/page.tsx",
+  "src/app/(app)/replay/[id]/page.tsx",
+  "src/app/(app)/u/[slug]/page.tsx",
 ];
-
-if (existsSync(hold)) rmSync(hold, { recursive: true, force: true });
-mkdirSync(hold, { recursive: true });
 
 const moved = [];
 const restore = () => {
@@ -50,7 +50,7 @@ let exitCode = 1;
 try {
   // Stale dev route types still point at the parked files; clear them first.
   rmSync(path.join(root, ".next"), { recursive: true, force: true });
-  PARKED_DIRS.forEach((relative, index) => {
+  SERVER_ENTRIES.forEach((relative, index) => {
     const original = path.join(root, relative);
     if (!existsSync(original)) return;
     const parked = path.join(hold, `${index}-${path.basename(relative)}`);
@@ -62,7 +62,7 @@ try {
   const result = spawnSync(process.execPath, [nextBin, "build"], {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, OFFLINE_BUILD: "1" },
+    env: { ...process.env, OFFLINE_BUILD: "1", NEXT_PUBLIC_SHUBHU_BUNDLED: "1" },
   });
   exitCode = result.status ?? 1;
 } finally {

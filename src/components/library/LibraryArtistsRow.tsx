@@ -10,7 +10,7 @@
  */
 
 import React, { useState } from "react";
-import Link from "next/link";
+import Link from "@/lib/appRouter";
 import { Mic2, Plus } from "lucide-react";
 import type { LibraryArtist } from "@/components/library/AddArtistModal";
 

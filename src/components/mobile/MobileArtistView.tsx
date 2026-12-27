@@ -2,7 +2,8 @@
 
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import Link from "next/link";
+import Link from "@/lib/appRouter";
+import { buildImageProxyUrl } from "@/lib/imageQuality";
 import {
   ArrowLeft,
   AudioLines,
@@ -142,7 +143,7 @@ function ExplicitBadge() {
 /** Route an image through the same-origin proxy (adds the Google Referer that
  *  YouTube's signed playlist covers require, and resizes to a square). */
 function proxiedArtwork(url: string, size = 320): string {
-  return `/api/image?url=${encodeURIComponent(url)}&size=${size}&q=80`;
+  return buildImageProxyUrl(url, size, 80);
 }
 
 /** Signed `i.ytimg.com/pl_c/...` playlist covers 404 unless the request carries

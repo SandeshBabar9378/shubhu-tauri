@@ -1,5 +1,6 @@
 "use client";
 
+import { artworkCrossOrigin } from "@/lib/imageQuality";
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -11,6 +12,7 @@ import {
   Shuffle,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { downloadCompletionLabel } from "@/lib/downloadManager";
 import { AppShellContext } from "@/context/AppShellContext";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useArtistPalette } from "@/hooks/useArtistPalette";
@@ -70,6 +72,7 @@ export interface MobileCollectionViewProps {
   secondaryAction?: MobileCollectionSecondaryAction;
   /** Closes the menu and sheet when this key changes (for example playlist id). */
   resetKey?: string;
+  showDownloadStorage?: boolean;
   /** Owned playlist id: enables swipe to remove from this playlist. */
   playlistId?: string;
 }
@@ -118,11 +121,16 @@ export function MobileCollectionView({
   menuItems,
   secondaryAction,
   resetKey,
+  showDownloadStorage = false,
   playlistId,
 }: MobileCollectionViewProps) {
-  const { playTrack, playShuffledQueue, currentTrack, isPlaying } = usePlayer();
+  const { playTrack, playShuffledQueue, currentTrack, isPlaying, downloadRecords } = usePlayer();
   const { mode } = useDataMode();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
+  const storageByTrack = useMemo(
+    () => new Map(downloadRecords.map(record => [record.id, record.publicStorage])),
+    [downloadRecords],
+  );
   const shell = useContext(AppShellContext);
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -276,7 +284,7 @@ export function MobileCollectionView({
                 <img
                   src={artwork}
                   alt=""
-                  crossOrigin="anonymous"
+                  crossOrigin={artworkCrossOrigin(artwork || "")}
                   referrerPolicy="no-referrer"
                   decoding="async"
                   onError={(event) => applyStableArtworkFallback(event.currentTarget)}
@@ -406,7 +414,7 @@ export function MobileCollectionView({
                           <img
                             src={getStableTrackArtworkUrl(track, "hq", mode)}
                             alt=""
-                            crossOrigin="anonymous"
+                            crossOrigin={artworkCrossOrigin(getStableTrackArtworkUrl(track, "hq", mode))}
                             referrerPolicy="no-referrer"
                             loading="lazy"
                             decoding="async"
@@ -424,6 +432,11 @@ export function MobileCollectionView({
                             ) : null}
                             {current && isPlaying ? <span className="shubhu-map-row-now">Playing</span> : null}
                           </span>
+                          {showDownloadStorage && storageByTrack.get(track.id) && (
+                            <span className="shubhu-map-row-sub" title={storageByTrack.get(track.id)?.path}>
+                              {downloadCompletionLabel(storageByTrack.get(track.id))}
+                            </span>
+                          )}
                         </span>
                       </button>
                       <button

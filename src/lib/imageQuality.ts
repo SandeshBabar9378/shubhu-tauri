@@ -2,6 +2,7 @@
 // Use the same alias as every other consumer so the bundler shares one module
 // instance (a relative specifier can resolve to a second copy of the store).
 import { getActiveDataMode, markDataModeHydrated, setActiveDataMode } from "@/lib/dataMode";
+import { REMOTE_API_ORIGIN, resolveAssetUrl } from "@/lib/offlineRuntime";
 
 /**
  * Shared image-quality preference.
@@ -213,8 +214,18 @@ export function buildImageProxyUrl(
   size: number,
   quality: number = 75,
 ): string {
-  if (sourceUrl.startsWith("/api/image")) return sourceUrl;
-  return `/api/image?url=${encodeURIComponent(sourceUrl)}&size=${size}&q=${quality}`;
+  if (isArtworkProxyUrl(sourceUrl)) return resolveAssetUrl(sourceUrl);
+  return resolveAssetUrl(`/api/image?url=${encodeURIComponent(sourceUrl)}&size=${size}&q=${quality}`);
+}
+
+export function isArtworkProxyUrl(url: string): boolean {
+  return url.startsWith("/api/image?") || url.startsWith(`${REMOTE_API_ORIGIN}/api/image?`);
+}
+
+export function artworkCrossOrigin(url: string | null | undefined): "anonymous" | undefined {
+  // The current production proxy predates the CORS header. Images can still
+  // be displayed without CORS. Colour sampling gets its normal fallback.
+  return url?.startsWith(`${REMOTE_API_ORIGIN}/api/image?`) ? undefined : "anonymous";
 }
 
 /**
@@ -291,7 +302,7 @@ export function fitArtworkUrlToQuality(
 ): string {
   const value = url || "";
   if (!value) return value;
-  if (!/^https?:\/\//i.test(value)) return value;
+  if (isArtworkProxyUrl(value) || !/^https?:\/\//i.test(value)) return resolveAssetUrl(value);
 
   const active = currentQuality();
   const targetWidth = IMAGE_QUALITY_TARGET_WIDTH[active][role];

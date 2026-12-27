@@ -29,8 +29,8 @@ import {
   Podcast as PodcastIcon,
   ChevronRight,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import Link from "@/lib/appRouter";
+import { useRouter } from "@/lib/appRouter";
 import { TrackRow } from "@/components/TrackRow";
 import { SearchResultRow } from "@/components/home/SearchResultRow";
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
@@ -78,9 +78,12 @@ import { DOWNLOAD_TEST_NOTE, isDownloadTestTrack } from "@/lib/testDownloadProvi
 import { mixIdFromPlaylist } from "@/lib/localMix";
 import { readCachedHomeChart, writeCachedHomeChart } from "@/lib/homeChart";
 import { getDefaultArtworkFallbackUrl, getTrackArtworkFallbackUrl, getTrackArtworkUrl, getYouTubeArtworkUrl, normalizeArtworkUrl } from "@/lib/artwork";
-import { useConnectivity, useOnlineReload } from "@/lib/connectivity";
-import { initLocalMusic } from "@/lib/localMusic";
-import { getLocalTracksFromSnapshot, searchLocalTracks, localDedupeKey } from "@/lib/localMusic";
+import { useConnectivity } from "@/lib/connectivity";
+import {
+  getLocalTracksFromSnapshot, initLocalMusic, localDedupeKey, openAudioPermissionSettingsNative,
+  requestAudioPermissionNative, scanLocalMusicNative, searchLocalTracks, useLocalMusic,
+} from "@/lib/localMusic";
+import { resolveAssetUrl } from "@/lib/offlineRuntime";
 import { fitArtworkUrlToQuality } from "@/lib/imageQuality";
 
 const LIBRARY_CHIPS = [
@@ -276,15 +279,9 @@ export default function Home() {
   const { mode } = useDataMode();
   useImageQuality();
   const { isOffline } = useConnectivity();
+  const localMusic = useLocalMusic();
+  const localTracks = useMemo(() => getLocalTracksFromSnapshot(localMusic), [localMusic]);
   const { mode: homeMode } = useHomeMode();
-  // Auto-restore online search when connectivity comes back after an offline
-  // search was served from local data.
-  useOnlineReload(
-    () => {
-      if (searchQuery.trim()) runSearch(searchQuery);
-    },
-    true,
-  );
   const { theme, ready: themeReady } = useTheme();
   // Podcasts discovery is opt-in (Settings). Off = no podcast fetch and no
   // Podcasts search section; Library/save paths stay untouched either way.
@@ -373,9 +370,10 @@ export default function Home() {
   const [communityHomePlaylists, setCommunityHomePlaylists] = useState<{ browseId: string; title: string; author: string; thumbnail: string; isCommunity?: boolean }[]>([]);
   const [searchTopResult, setSearchTopResult] = useState<Track | null>(null);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchUnavailable, setSearchUnavailable] = useState(false);
   const searchRequestRef = useRef<AbortController | null>(null);
   const searchRequestIdRef = useRef(0);
-  const lastSubmittedSearchRef = useRef<{ query: string; nonce: number } | null>(null);
+  const lastSubmittedSearchRef = useRef<{ query: string; nonce: number; search: (query: string) => void } | null>(null);
 
 
   const [homeTracks, setHomeTracks] = useState<Track[]>(CURATED_TRACKS);
@@ -1238,7 +1236,7 @@ export default function Home() {
     return () => clearTimeout(timeout);
   }, [shareNotice]);
 
-  const clearSearchResults = useCallback(() => {
+  const clearSearchResults = useCallback((clearRadio = true) => {
     searchRequestRef.current?.abort();
     searchRequestRef.current = null;
     setMobileSearchFilters([]);
@@ -1250,10 +1248,13 @@ export default function Home() {
     setSearchPodcasts([]);
     setSearchTopResult(null);
     setIsSearching(false);
-    radioSearchRequestRef.current?.abort();
-    radioSearchRequestRef.current = null;
-    setSearchRadioStations([]);
-    setSearchRadioLoading(false);
+    setSearchUnavailable(false);
+    if (clearRadio) {
+      radioSearchRequestRef.current?.abort();
+      radioSearchRequestRef.current = null;
+      setSearchRadioStations([]);
+      setSearchRadioLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -1299,7 +1300,7 @@ export default function Home() {
       .finally(() => {
         if (!controller.signal.aborted) setSearchRadioLoading(false);
       });
-  }, []);
+  }, [isOffline]);
 
   const runSearch = useCallback((rawQuery: string) => {
     const trimmedQuery = rawQuery.trim();
@@ -1310,28 +1311,16 @@ export default function Home() {
     }
 
     setSubmittedSearchQuery(trimmedQuery);
-    searchRequestRef.current?.abort();
+    clearSearchResults(false);
 
+    const localResults = searchLocalTracks(
+      Array.from(new Map([...localTracks, ...downloads].map(track => [localDedupeKey(track), track])).values()),
+      trimmedQuery,
+      50,
+    );
     if (isOffline) {
-      // Offline search: combine downloads and MediaStore local tracks.
-      const localTracks = getLocalTracksFromSnapshot();
-      const combined = [...downloads, ...localTracks];
-      const dedupedMap = new Map<string, Track>();
-      for (const track of combined) {
-        const key = localDedupeKey(track);
-        if (!dedupedMap.has(key)) dedupedMap.set(key, track);
-      }
-      const uniqueTracks = Array.from(dedupedMap.values());
-      const filtered = searchLocalTracks(uniqueTracks, trimmedQuery, 50);
-
-      setSearchResults(filtered);
-      setSearchArtists([]);
-      setSearchArtistPages([]);
-      setSearchAlbums([]);
-      setSearchPlaylists([]);
-      setSearchPodcasts([]);
-      setSearchTopResult(filtered[0] || null);
-      setIsSearching(false);
+      setSearchResults(localResults);
+      setSearchTopResult(localResults[0] || null);
       return;
     }
 
@@ -1345,8 +1334,12 @@ export default function Home() {
 
     fetch(`/api/search?q=${encodeURIComponent(trimmedQuery)}&limit=${searchLimit}&mode=${activeMode}`, { signal: controller.signal })
       .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !/\bapplication\/json\b/i.test(res.headers.get("content-type") || "")) {
+          throw new Error(`Invalid search response (HTTP ${res.status})`);
+        }
+        const data = await res.json();
         if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+        if (!Array.isArray(data) && !Array.isArray(data?.tracks)) throw new Error("Invalid search results");
 
         const rawTracks: { videoId?: string; id?: string; title: string; artist: string; album?: string; thumbnail?: string; coverUrl?: string; duration?: number; artistId?: string }[] = Array.isArray(data)
           ? data
@@ -1360,24 +1353,26 @@ export default function Home() {
             title: item.title,
             artist: item.artist,
             album: item.album || "",
-            coverUrl: item.thumbnail || item.coverUrl || getYouTubeArtworkUrl(vid, "hq", activeMode) || getDefaultArtworkFallbackUrl(),
-            duration: item.duration || 180,
+            coverUrl: resolveAssetUrl(item.thumbnail || item.coverUrl || getYouTubeArtworkUrl(vid, "hq", activeMode) || getDefaultArtworkFallbackUrl()),
+            duration: item.duration || 0,
             youtubeId: vid,
             artistId: item.artistId,
           };
         };
-        const mappedTracks: Track[] = rawTracks.filter(hasVideoId).map(toTrack);
+        const mappedTracks = rawTracks.filter(hasVideoId).map(toTrack);
+        const onlineIds = new Set(mappedTracks.map(track => track.id));
+        const tracks = [...mappedTracks, ...localResults.filter(track => !onlineIds.has(track.id))];
         // Songs / artists / albums / playlists show immediately; the opt-in
         // podcast lookup runs separately below and never delays the results.
-        setSearchResults(mappedTracks);
+        setSearchResults(tracks);
         if (Array.isArray(data)) {
           setSearchArtists([]);
           setSearchArtistPages([]);
           setSearchAlbums([]);
           setSearchPlaylists([]);
-          setSearchTopResult(null);
+          setSearchTopResult(tracks[0] || null);
         } else {          setSearchTopResult(
-            data.topResult && hasVideoId(data.topResult) ? toTrack(data.topResult) : mappedTracks[0] || null,
+            data.topResult && hasVideoId(data.topResult) ? toTrack(data.topResult) : tracks[0] || null,
           );
           setSearchArtists(
             (data.artists || []).map((artist: { name: string; thumbnail?: string; browseId?: string }) => ({
@@ -1470,9 +1465,12 @@ export default function Home() {
       .catch((error) => {
         if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
         console.error("Search failed", error);
+        setSearchUnavailable(true);
+        setSearchResults(localResults);
+        setSearchTopResult(localResults[0] || null);
         setIsSearching(false);
       });
-  }, [clearSearchResults]);
+  }, [clearSearchResults, downloads, isOffline, localTracks]);
 
   // Search only runs on explicit submission (Enter/Go/icon). Typing updates input only.
   useEffect(() => {
@@ -1485,8 +1483,8 @@ export default function Home() {
     }
     if (searchSubmitNonce === 0) return;
     const previous = lastSubmittedSearchRef.current;
-    if (previous && previous.query === trimmed && previous.nonce === searchSubmitNonce) return;
-    lastSubmittedSearchRef.current = { query: trimmed, nonce: searchSubmitNonce };
+    if (previous && previous.query === trimmed && previous.nonce === searchSubmitNonce && previous.search === runSearch) return;
+    lastSubmittedSearchRef.current = { query: trimmed, nonce: searchSubmitNonce, search: runSearch };
     // Remember taste queries for the Podcasts hub ("Made for you").
     try {
       const stored = JSON.parse(window.localStorage.getItem("shubhu_search_history") || "[]") as string[];
@@ -3271,9 +3269,11 @@ export default function Home() {
                 !(showRadioInSearch && (searchRadioStations.length > 0 || searchRadioLoading)) && (
                 <div className="py-16 text-center">
                   <p className="text-base font-semibold text-white">
-                    No results for “{searchQuery.trim()}”
+                    {searchUnavailable ? "Online search is unavailable" : `No results for “${searchQuery.trim()}”`}
                   </p>
-                  <p className="mt-1 text-xs text-neutral-400">Check the spelling or try a different search.</p>
+                  <p className="mt-1 text-xs text-neutral-400">
+                    {searchUnavailable ? "Try again when Shubhu can reach the music service." : "Check the spelling or try a different search."}
+                  </p>
                   <button
                     type="button"
                     onClick={() => runSearch(searchQuery)}
@@ -3378,12 +3378,47 @@ export default function Home() {
             </div>
           )}
 
+          {currentView === "local-music" && localMusic.localAvailable && (
+            <div className="sm:max-w-4xl sm:mx-auto -mx-4 -mt-4 -mb-[calc(var(--mobile-chrome-height)+22px)]">
+              <MobileCollectionView
+                title="Local Music"
+                metaLabel="On this device"
+                icon={<Music aria-hidden="true" />}
+                tracks={localTracks}
+                loading={!localMusic.ready}
+                error={localMusic.lastError}
+                emptyTitle={localMusic.granted ? "No local music found" : "Music access is needed"}
+                emptySubtitle={localMusic.granted ? "Rescan to find music stored on this device." : "Allow audio access to see the music already on this device."}
+                onBack={goBack}
+                secondaryAction={{
+                  active: localMusic.granted,
+                  activeIcon: <Music aria-hidden="true" />,
+                  inactiveIcon: <Folder aria-hidden="true" />,
+                  activeLabel: "Rescan music",
+                  inactiveLabel: "Allow music access",
+                  onClick: () => {
+                    if (localMusic.granted) {
+                      const result = scanLocalMusicNative(true);
+                      return result?.ok ? `${result.count ?? result.songs.length} songs found` : result?.error;
+                    }
+                    if (localMusic.permissionStatus === "permanently_denied") {
+                      openAudioPermissionSettingsNative();
+                    } else {
+                      requestAudioPermissionNative();
+                    }
+                  },
+                }}
+              />
+            </div>
+          )}
+
           {/* ===================== DOWNLOADS VIEW ===================== */}
           {currentView === "downloads" && (
             <>
               <div className="sm:hidden -mx-4 -mt-4 -mb-[calc(var(--mobile-chrome-height)+22px)]">
                 <MobileCollectionView
                   title="Downloads"
+                  showDownloadStorage
                   icon={<Download aria-hidden="true" />}
                   tracks={downloads}
                   emptyTitle="No downloads yet"
@@ -3580,6 +3615,21 @@ export default function Home() {
                 }}
                 className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4"
               >
+                {localMusic.localAvailable && libraryShowAll && (
+                  <button
+                    type="button"
+                    onClick={() => setCurrentView("local-music")}
+                    className="group min-w-0 rounded-xl p-2 text-left hover:bg-white/5 sm:p-3"
+                  >
+                    <span className="mb-2 flex aspect-square items-center justify-center rounded-lg bg-gradient-to-br from-blue-700 to-cyan-400">
+                      <Music className="h-10 w-10 text-white" aria-hidden="true" />
+                    </span>
+                    <span className="block truncate text-[13px] font-semibold text-white sm:text-base">Local Music</span>
+                    <span className="block truncate text-[11px] text-neutral-400 sm:text-xs">
+                      {localMusic.granted ? `${localTracks.length} songs` : "On this device"}
+                    </span>
+                  </button>
+                )}
                 {mounted && visibleLibraryEntries.map((entry) => {
                   const pinned = isLibraryPinned(entry.id);
                   const locked = isLibraryLocked(entry.id);

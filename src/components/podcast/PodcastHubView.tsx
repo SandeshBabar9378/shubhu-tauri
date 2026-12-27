@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConnectivity } from "@/lib/connectivity";
-import Link from "next/link";
+import Link from "@/lib/appRouter";
 import {
   AlertTriangle,
   ArrowRight,

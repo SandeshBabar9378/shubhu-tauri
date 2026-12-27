@@ -15,7 +15,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import Link from "@/lib/appRouter";
 import { History } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";

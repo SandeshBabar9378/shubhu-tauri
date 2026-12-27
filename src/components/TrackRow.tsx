@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Play, Pause, MoreVertical, X, ListPlus, ListEnd, ListStart, Trash2, Download, DownloadCloud, Mic2 } from "lucide-react";
 import { AnimatedHeart, AnimatedListPlus } from "@/components/animations/MotionIcons";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/appRouter";
 import { Track } from "@/lib/types";
 import { usePlayer } from "@/context/PlayerContext";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";

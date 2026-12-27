@@ -21,6 +21,7 @@ export interface SavedQueueTrack {
   duration: number;
   /** Stream source; a fresh URL is always fetched at play time. */
   youtubeId?: string;
+  contentUri?: string;
   /** Why this slot exists; legacy queues had no provenance. */
   queueSource?: QueueSource;
 }
@@ -55,6 +56,7 @@ function toSavedTrack(track: Track): SavedQueueTrack {
     coverUrl: toThumbnail(track.coverUrl),
     duration: Number.isFinite(track.duration) ? track.duration : 0,
     youtubeId: track.youtubeId || undefined,
+    contentUri: track.contentUri?.startsWith("content://media/") ? track.contentUri : undefined,
     queueSource: track.queueSource,
   };
 }
@@ -78,6 +80,9 @@ function toQueueSource(value: unknown): QueueSource {
 
 function toTrack(saved: SavedQueueTrack): Track | null {
   if (!saved || typeof saved.id !== "string" || saved.id === "") return null;
+  const contentUri = typeof saved.contentUri === "string" && saved.contentUri.startsWith("content://media/")
+    ? saved.contentUri
+    : undefined;
   return {
     id: saved.id,
     title: typeof saved.title === "string" ? saved.title : "",
@@ -86,6 +91,7 @@ function toTrack(saved: SavedQueueTrack): Track | null {
     coverUrl: typeof saved.coverUrl === "string" ? saved.coverUrl : "",
     duration: Number.isFinite(saved.duration) ? saved.duration : 0,
     youtubeId: typeof saved.youtubeId === "string" ? saved.youtubeId : undefined,
+    ...(contentUri ? { contentUri, source: "mediastore" as const } : {}),
     queueSource: toQueueSource(saved.queueSource),
   };
 }

@@ -11,7 +11,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/appRouter";
 import { MoreVertical, Users } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import type { Track } from "@/lib/types";

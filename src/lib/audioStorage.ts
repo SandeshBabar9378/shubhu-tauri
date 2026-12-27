@@ -64,6 +64,8 @@ export interface StoredAudioRecord {
   artist?: string;
   coverUrl?: string;
   duration?: number;
+  durationMeasured?: boolean;
+  publicStorage?: DownloadPublicStorage;
   album?: string;
   youtubeId?: string;
   isPodcast?: boolean;
@@ -74,6 +76,11 @@ export interface StoredAudioRecord {
   groupTotal?: number;
   /** Data mode captured when the download started. Optional for old rows. */
   quality?: StreamQuality;
+}
+
+export interface DownloadPublicStorage {
+  status: "published" | "failed" | "app-only";
+  path?: string;
 }
 
 export interface AudioStorageAdapter {
@@ -158,8 +165,11 @@ function normalize(row: Partial<StoredAudioRecord> | undefined): StoredAudioReco
     artist: row.artist,
     coverUrl: row.coverUrl,
     duration: row.duration,
+    durationMeasured: row.durationMeasured,
+    publicStorage: row.publicStorage,
     album: row.album,
     youtubeId: row.youtubeId,
+    isPodcast: row.isPodcast,
     groupKind: row.groupKind,
     groupId: row.groupId,
     groupTitle: row.groupTitle,
@@ -211,6 +221,22 @@ export const indexedDbAudioStorage: AudioStorageAdapter = {
 
 /** The adapter used by the app. Swap this only when adding native storage. */
 export const audioStorage: AudioStorageAdapter = indexedDbAudioStorage;
+
+/** Update metadata without recreating a download removed or replaced elsewhere. */
+export async function updateAudioMetadata(
+  id: string,
+  savedAt: number,
+  update: Pick<StoredAudioRecord, "duration" | "durationMeasured" | "publicStorage">,
+): Promise<void> {
+  await run("readwrite", (store) => {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const row = request.result as StoredAudioRecord | undefined;
+      if (row?.savedAt === savedAt) store.put({ ...row, ...update });
+    };
+    return request;
+  });
+}
 
 function normalizeCollection(
   row: Partial<DownloadCollectionRecord> | undefined,

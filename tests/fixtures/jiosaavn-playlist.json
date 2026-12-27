@@ -1,0 +1,30 @@
+{
+  "listname": "Hindi Hit Songs",
+  "songs": [
+    {
+      "song": "Tu Mil Jaaye (From &quot;KING&quot;)",
+      "primary_artists": "Sachin-Jigar, Ed Sheeran, Arijit Singh, Kumaar, Madhubanti Bagchi",
+      "music": "Sachin-Jigar, Ed Sheeran"
+    },
+    {
+      "song": "Dilruba Dilnasheen",
+      "primary_artists": "Rito Riba, Siddhant Kaushal",
+      "music": "Rito Riba"
+    },
+    {
+      "song": "Mangal Rang (From &quot;Ramayana&quot;)",
+      "primary_artists": "A.R. Rahman, Arijit Singh, Shreya Ghoshal, Kumar Vishwas",
+      "music": "A.R. Rahman"
+    },
+    {
+      "song": "Parvati",
+      "primary_artists": "Sadhu Tiwari",
+      "music": "Sadhu Tiwari"
+    },
+    {
+      "song": "Tera Mera Rishta - New Version (From &quot;Awarapan 2&quot;)",
+      "primary_artists": "Mithoon, Pritam, Sayeed Quadri, Saaj Bhatt, Subodhh Sharma",
+      "music": "Mithoon, Pritam"
+    }
+  ]
+}

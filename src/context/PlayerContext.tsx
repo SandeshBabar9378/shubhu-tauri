@@ -50,6 +50,8 @@ import {
   type TransitionMode,
 } from "@/lib/crossfade";
 import { isValidVideoId } from "@/lib/videoId";
+import { getTrackContentUri, isLocalTrack, isLocalTrackId } from "@/lib/localMusic";
+import { resolveAssetUrl } from "@/lib/offlineRuntime";
 import {
   createNativeAudioEngine,
   isTauriAndroid,
@@ -270,7 +272,7 @@ function resolveNativeArtworkUrl(track: Track, videoId?: string): string | undef
   if (!candidate) return undefined;
   try {
     const base = typeof window !== "undefined" ? window.location.origin : "https://s-rust-rho.vercel.app";
-    return new URL(candidate, base).href;
+    return new URL(resolveAssetUrl(candidate), base).href;
   } catch {
     return undefined;
   }
@@ -676,6 +678,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [downloadRecords, setDownloadRecords] = useState<DownloadRecordMeta[]>(
     () => downloadManager.getSnapshot().records,
   );
+  const displayDownloads = React.useMemo(() => {
+    const durations = new Map(downloadRecords.filter(row => row.durationMeasured).map(row => [row.id, row.duration]));
+    let changed = false;
+    const tracks = downloads.map(track => {
+      const duration = durations.get(track.id);
+      if (duration === undefined || duration === track.duration) return track;
+      changed = true;
+      return { ...track, duration };
+    });
+    return changed ? tracks : downloads;
+  }, [downloads, downloadRecords]);
   const [downloadCollectionsState, setDownloadCollectionsState] = useState<DownloadCollectionRecord[]>(
     () => downloadCollections.getSnapshot(),
   );
@@ -773,6 +786,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const ytRealRef = useRef<YTPlayerInstance | null>(null);
   const nativeEngineRef = useRef<NativeAudioEngine | null>(null);
+  const nativeDownloadIdRef = useRef<string | null>(null);
   /** Let native notification / headset next-prev call the live queue handlers. */
   const nativeNextRef = useRef<() => void>(() => {});
   const nativePrevRef = useRef<() => void>(() => {});
@@ -1094,6 +1108,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   /** POST to /api/library as the current identity; tracks in-flight writes. */
   const postLibrary = async (body: Record<string, unknown>): Promise<boolean> => {
+    // MediaStore URIs are only meaningful on the device that scanned them.
+    if (isLocalTrack(body.track as Track | undefined) || isLocalTrackId(body.trackId as string | undefined)) return true;
     pendingWritesRef.current++;
     try {
       const res = await fetch("/api/library", {
@@ -1281,6 +1297,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const track: Track = existing
         ? {
             ...existing,
+            duration: record.duration ?? existing.duration,
             youtubeId: existing.youtubeId ?? record.youtubeId,
             isPodcast: existing.isPodcast || record.isPodcast,
             coverUrl: existing.coverUrl || record.coverUrl || getDefaultArtworkFallbackUrl(),
@@ -1382,7 +1399,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const queueActivity = (event: ActivityEvent) => {
     // Test fixtures must never reach listening stats or recommendations.
-    if (isDownloadTestTrackId(event.songId)) return;
+    if (isDownloadTestTrackId(event.songId) || isLocalTrackId(event.songId)) return;
     if (!userIdRef.current) return;
     activityBufferRef.current.push(event);
     if (activityBufferRef.current.length >= 20) {
@@ -1396,10 +1413,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** Opens a play instance. Resuming the same song keeps the open instance. */
   const startPlayContext = (track: Track) => {
     // Podcasts keep their own history and never feed song recommendations.
-    if (isDownloadTestTrack(track) || track.isPodcast) return;
     const open = playCtxRef.current;
     if (open && open.songId === track.id) return;
     if (open) closePlay("skip");
+    if (isDownloadTestTrack(track) || track.isPodcast || isLocalTrack(track)) return;
 
     const instanceId = createPlayInstanceId();
     const replay = sessionPlayedRef.current.has(track.id);
@@ -1825,6 +1842,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // Helper to find similar tracks from /api/next and local scoring
   const fetchSimilarTracks = async (track: Track, limit = 12): Promise<Track[]> => {
+    if (isLocalTrack(track)) return [];
     const existingIds = new Set(queueRef.current.map((t) => t.id));
     existingIds.add(track.id);
 
@@ -2310,6 +2328,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (state.duration > 0) {
             setDuration(state.duration);
             setPlaybackClock({ currentTime: state.currentTime, duration: state.duration });
+            const id = nativeDownloadIdRef.current;
+            if (id && id === currentTrackRef.current?.id && state.status !== "loading") {
+              downloadManager.notePlaybackDuration(id, state.duration);
+            }
           } else {
             setPlaybackClock({ currentTime: state.currentTime });
           }
@@ -2735,8 +2757,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     haltRadioForSong();
     // Picking a song while in a party shares it with everyone, not just this
     // device. The local play still runs so the tap feels immediate.
-    if (shouldForwardToJam() && !options?.remote && jamBridge.selectTrack) {
+    const mediaStoreTrack = isLocalTrack(track);
+    const contentUri = getTrackContentUri(track);
+    if (shouldForwardToJam() && !mediaStoreTrack && !options?.remote && jamBridge.selectTrack) {
       jamBridge.selectTrack(track);
+    }
+    if (mediaStoreTrack && (!contentUri || !nativeEngineRef.current)) {
+      setPlaybackError("This local song is unavailable. Check music access and rescan Local Music.");
+      return;
     }
     const isTestTrack = isDownloadTestTrack(track);
     // Automatic advances (natural track end) fade in; manual plays/skips
@@ -2787,12 +2815,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     // A streaming videoId is only needed when there is no local audio file.
     const candidateId = track.youtubeId || (isValidVideoId(track.id) ? track.id : undefined);
-    if (!audioSrc && !isValidVideoId(candidateId)) {
+    if (!contentUri && !audioSrc && !isValidVideoId(candidateId)) {
       console.warn(`[Player] Invalid or missing videoId for song "${track.title}" (id: ${track.id}, youtubeId: ${track.youtubeId}).`);
       setIsPlaying(false);
       setPlaybackError("This song has no playable audio source.");
       return;
     }
+    nativeDownloadIdRef.current = null;
     setPlaybackError(null);
 
     // Keep richer metadata for the same song. Downloads views can reconstruct a
@@ -2891,6 +2920,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // plays must not append Smart Queue recommendations to it.
       !shuffleQueueRef.current &&
       !isTestTrack &&
+      !mediaStoreTrack &&
       !playbackTrack.isPodcast &&
       typeof navigator !== "undefined" &&
       navigator.onLine !== false;
@@ -2937,7 +2967,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // Downloaded on this device? Play the stored audio, no network needed.
       const audioEl = audioElRef.current;
       const nativeForLocal = nativeEngineRef.current;
-      if (audioSrc && localBlob && nativeForLocal && !videoModeRef.current) {
+      if (nativeForLocal && (contentUri || (audioSrc && localBlob && !videoModeRef.current))) {
         // Android shell: downloaded songs also go through ExoPlayer from a
         // local file, so offline playback keeps working in the background and
         // gets the same media notification/lock-screen controls.
@@ -2948,6 +2978,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           audioEl?.pause();
         } catch { /* audio not ready */ }
         ytPlayerRef.current = nativeForLocal;
+        nativeDownloadIdRef.current = localBlob && !contentUri ? track.id : null;
+        if (audioSrc && audioSrcIsObjectUrl) URL.revokeObjectURL(audioSrc);
         nativeForLocal.loadNativeTrack({
           videoId: candidateId || track.id,
           startSeconds: safeStartOffset,
@@ -2956,8 +2988,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           artist: playbackTrack.artist,
           artworkUrl: resolveNativeArtworkUrl(playbackTrack, candidateId),
           quality: getActiveAudioQuality(),
-          localBlob,
+          localBlob: localBlob ?? undefined,
           localKey: track.id,
+          contentUri: contentUri ?? undefined,
         });
         setIsPlaying(true);
         if (isAutoAdvance) beginFadeIn();
@@ -3036,7 +3069,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         podcastProgressSavedAtRef.current = Date.now();
       } else {
         // Test fixtures never pollute listening history or recommendations.
-        if (!isTestTrack && user?.id) {
+        if (!isTestTrack && !mediaStoreTrack && user?.id) {
           void postLibrary({ action: "record_history", track: playbackTrack });
         }
 
@@ -3105,8 +3138,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (!currentTrack) return;
+    if (isLocalTrack(currentTrack) && (
+      ytPlayerRef.current !== nativeEngineRef.current || !nativeEngineRef.current?.hasLoadedSource()
+    )) {
+      void playTrack(currentTrack, undefined, { startSeconds: savedPosition || playheadRef.current || 0 });
+      return;
+    }
     // A party shares one transport: report the same intent every member sees.
-    if (shouldForwardToJam()) {
+    if (shouldForwardToJam() && !isLocalTrack(currentTrack)) {
       jamBridge.intent?.({ type: isPlaying ? "pause" : "play" });
     }
     const player = ytPlayerRef.current;
@@ -4050,7 +4089,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         refreshLibrary, sharedWithMe, createPlaylist, addToPlaylist,
         updatePlaylist, deletePlaylist, removeFromPlaylist, toggleSavedPlaylist,
         toggleSavedAlbum, toggleSavedPodcast, toggleFollowArtist, setTheme,
-        downloads, offlineIds, downloadProgress, downloadJobs, downloadRecords,
+        downloads: displayDownloads,
+        offlineIds, downloadProgress, downloadJobs, downloadRecords,
         downloadCollections: downloadCollectionsState,
         downloadBatches, downloadOnline, playbackError, clearPlaybackError,
         downloadTestPlaylist: DOWNLOAD_TEST_PLAYLIST,

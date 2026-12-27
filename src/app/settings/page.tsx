@@ -23,7 +23,7 @@ import {
   Settings,
   type LucideIcon,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/appRouter";
 
 // Shubhu native Android bridge type declaration.
 // Exposed as window.ShubhuNative in the Tauri/android shell.

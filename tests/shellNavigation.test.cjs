@@ -1,0 +1,86 @@
+/**
+ * Unit tests for origin-aware shell navigation.
+ *
+ * The pure helpers are compiled to .tmp-carousel by the npm test script, so
+ * these tests exercise the same code AppShell uses for every Back control.
+ */
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  DEFAULT_SHELL_VIEW,
+  getBackLabel,
+  getBackTarget,
+  parseShellNav,
+  popView,
+  pushView,
+  viewLabel,
+} = require("../.tmp-carousel/shellNavigation.js");
+
+test("entering a shell view remembers the opener", () => {
+  const home = { currentView: "home", stack: [] };
+  const liked = pushView(home, "liked");
+  assert.equal(liked.currentView, "liked");
+  assert.deepEqual(liked.stack, ["home"]);
+  assert.equal(getBackTarget(liked), "home");
+  assert.equal(getBackLabel(liked), "Back to Home");
+});
+
+test("back returns to the exact opener, not a hard-coded Library", () => {
+  const library = pushView({ currentView: "home", stack: [] }, "library");
+  const downloads = pushView(library, "downloads");
+  assert.equal(getBackLabel(downloads), "Back to Library");
+  assert.deepEqual(popView(downloads), library);
+
+  const search = pushView({ currentView: "home", stack: [] }, "search");
+  const recent = pushView(search, "recent");
+  assert.equal(getBackLabel(recent), "Back to Search");
+  assert.deepEqual(popView(recent), search);
+});
+
+test("moving between sub-screens keeps a stack that unwinds step by step", () => {
+  let state = { currentView: "home", stack: [] };
+  for (const view of ["liked", "recent", "downloads", "playlist:abc"]) {
+    state = pushView(state, view);
+  }
+  assert.equal(state.currentView, "playlist:abc");
+  state = popView(state);
+  assert.equal(state.currentView, "downloads");
+  state = popView(state);
+  assert.equal(state.currentView, "recent");
+  state = popView(state);
+  assert.equal(state.currentView, "liked");
+  state = popView(state);
+  assert.equal(state.currentView, "home");
+  assert.equal(getBackLabel(state), "Back to Home");
+});
+
+test("navigating to the current view is a no-op on the stack", () => {
+  const state = { currentView: "liked", stack: ["home"] };
+  assert.equal(pushView(state, "liked"), state);
+});
+
+test("an empty stack falls back to Home", () => {
+  assert.deepEqual(popView({ currentView: "liked", stack: [] }), {
+    currentView: DEFAULT_SHELL_VIEW,
+    stack: [],
+  });
+});
+
+test("stored navigation state is restored and invalid data is ignored", () => {
+  assert.deepEqual(parseShellNav(JSON.stringify({ currentView: "liked", stack: ["home"] })), {
+    currentView: "liked",
+    stack: ["home"],
+  });
+  assert.deepEqual(parseShellNav("not json"), { currentView: DEFAULT_SHELL_VIEW, stack: [] });
+  assert.deepEqual(parseShellNav(JSON.stringify({ currentView: 7, stack: [null, "home"] })), {
+    currentView: DEFAULT_SHELL_VIEW,
+    stack: ["home"],
+  });
+});
+
+test("labels cover local playlists and unknown views", () => {
+  assert.equal(viewLabel("playlist:123"), "Playlist");
+  assert.equal(viewLabel("unexpected"), "Home");
+});

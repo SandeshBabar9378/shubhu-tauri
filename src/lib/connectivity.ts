@@ -14,6 +14,7 @@
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ApiResponseError, installOfflineRuntime } from "./offlineRuntime";
 
 export interface ConnectivitySnapshot {
   online: boolean;
@@ -141,12 +142,23 @@ async function probeHealth(): Promise<boolean> {
         }, PROBE_TIMEOUT_MS)
       : null;
   try {
-    const res = await fetch(HEALTH_URL, {
+    const options: RequestInit = {
       method: "GET",
       cache: "no-store",
       signal: controller?.signal,
+    };
+    let res = await fetch(HEALTH_URL, options).catch((error: unknown) => {
+      if (error instanceof ApiResponseError && error.status === 404) return null;
+      throw error;
     });
-    const ok = Boolean(res && res.ok);
+    // The currently deployed backend predates /api/health. Empty search
+    // returns a small JSON response without contacting the catalog provider.
+    const legacy = !res || res.status === 404;
+    if (legacy) res = await fetch("/api/search", options);
+    const json = res?.ok && /\bapplication\/json\b/i.test(res.headers.get("content-type") || "")
+      ? await res.json()
+      : null;
+    const ok = readNavigatorOnline() && (legacy ? Array.isArray(json?.tracks) : json?.ok === true);
     emit({ online: ok, lastCheckedAt: Date.now() }, false);
     return ok;
   } catch {
@@ -237,6 +249,7 @@ function bindGlobalListeners() {
 export function ensureMonitorStarted() {
   if (monitorStarted || typeof window === "undefined") return;
   monitorStarted = true;
+  installOfflineRuntime();
   try {
     syncDocumentFlag();
     globalThis.__shubhuConnectivityOnline = snapshot.online;

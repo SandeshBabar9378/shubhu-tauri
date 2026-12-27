@@ -1,5 +1,6 @@
 "use client";
 
+import { artworkCrossOrigin } from "@/lib/imageQuality";
 import React, {
   useCallback,
   useEffect,
@@ -32,7 +33,7 @@ import {
   AnimatedRepeat,
   AnimatedShuffle,
 } from "@/components/animations/MotionIcons";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/appRouter";
 import dynamic from "next/dynamic";
 import { usePlayer } from "@/context/PlayerContext";
 import { usePlaybackTime } from "@/context/playbackClock";
@@ -853,7 +854,7 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
                   <img
                     src={cover}
                     alt={currentTrack.title}
-                    crossOrigin="anonymous"
+                    crossOrigin={artworkCrossOrigin(cover)}
                     referrerPolicy="no-referrer"
                     loading="lazy"
                     decoding="async"
@@ -1247,7 +1248,7 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
                               <img
                                 src={getTrackArtworkUrl(track, "hq", mode)}
                                 alt={track.title}
-                                crossOrigin="anonymous"
+                                crossOrigin={artworkCrossOrigin(getTrackArtworkUrl(track, "hq", mode))}
                                 referrerPolicy="no-referrer"
                                 loading="lazy"
                                 decoding="async"

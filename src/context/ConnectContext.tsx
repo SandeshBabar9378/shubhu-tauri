@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import type { PubSubClient, RealtimeChannel, TokenRequest } from "@ably/pubsub-device";
 import { usePlayer } from "@/context/PlayerContext";
+import { isLocalTrack } from "@/lib/localMusic";
 import {
   CONNECT_DEVICE_ID_KEY,
   CONNECT_DEVICE_NAME_KEY,
@@ -280,6 +281,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
 
     const beat = async () => {
       const p = playerRef.current;
+      const track = isLocalTrack(p.currentTrack) ? null : p.currentTrack;
       const selfOutput =
         outputsRef.current.find((output) => output.id === outputIdRef.current)?.label ??
         "This device";
@@ -294,10 +296,10 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
             platform: platformRef.current,
             output: selfOutput,
             isActive: activeRef.current === deviceId,
-            isPlaying: p.isPlaying,
-            track: p.currentTrack,
-            position: p.currentTime,
-            duration: p.duration,
+            isPlaying: Boolean(track && p.isPlaying),
+            track,
+            position: track ? p.currentTime : 0,
+            duration: track ? p.duration : 0,
           }),
         });
         if (cancelled) return;
@@ -491,6 +493,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
       return true;
     }
 
+    if (isLocalTrack(p.currentTrack)) return false;
     try {
       const res = await fetch("/api/connect/command", {
         method: "POST",
@@ -530,6 +533,8 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
       if (name.length < 2) return false;
       setDeviceName(name);
       writeStorage(CONNECT_DEVICE_NAME_KEY, name);
+      const p = playerRef.current;
+      const track = isLocalTrack(p.currentTrack) ? null : p.currentTrack;
       void fetch("/api/connect", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -540,10 +545,10 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
           platform: platformRef.current,
           output: outputsRef.current.find((o) => o.id === outputIdRef.current)?.label ?? "",
           isActive: activeRef.current === deviceIdRef.current,
-          isPlaying: playerRef.current.isPlaying,
-          track: playerRef.current.currentTrack,
-          position: playerRef.current.currentTime,
-          duration: playerRef.current.duration,
+          isPlaying: Boolean(track && p.isPlaying),
+          track,
+          position: track ? p.currentTime : 0,
+          duration: track ? p.duration : 0,
         }),
       }).catch(() => {});
       return true;

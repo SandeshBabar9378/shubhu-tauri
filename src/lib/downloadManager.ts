@@ -17,7 +17,7 @@
 import type { Track } from "./types";
 import { getActiveAudioQuality } from "@/lib/audioQuality";
 import type { StreamQuality } from "./ytStream";
-import { audioStorage, isQuotaExceededError, type StoredAudioRecord } from "./audioStorage";
+import { audioStorage, isQuotaExceededError, updateAudioMetadata, type DownloadPublicStorage, type StoredAudioRecord } from "./audioStorage";
 import { isValidVideoId } from "@/lib/videoId";
 import {
   getDownloadTestFileSize,
@@ -81,6 +81,7 @@ export interface DownloadJob {
   album: string;
   coverUrl: string;
   duration: number;
+  publicStorage?: DownloadPublicStorage;
   status: DownloadStatus;
   /** Bytes received so far. Real, from the stream. */
   loaded: number;
@@ -133,6 +134,8 @@ export interface DownloadRecordMeta {
   album?: string;
   coverUrl?: string;
   duration?: number;
+  durationMeasured?: boolean;
+  publicStorage?: DownloadPublicStorage;
   size: number;
   savedAt: number;
   sourceId?: string;
@@ -191,6 +194,8 @@ export interface DownloadCompletedRecord {
   album?: string;
   coverUrl?: string;
   duration?: number;
+  durationMeasured?: boolean;
+  publicStorage?: DownloadPublicStorage;
   size: number;
   savedAt: number;
   youtubeId?: string;
@@ -230,6 +235,8 @@ function recordToMeta(record: StoredAudioRecord): DownloadRecordMeta {
     album: record.album,
     coverUrl: record.coverUrl,
     duration: record.duration,
+    durationMeasured: record.durationMeasured,
+    publicStorage: record.publicStorage,
     size: record.size,
     savedAt: record.savedAt,
     sourceId: record.sourceId,
@@ -332,6 +339,54 @@ interface NativeDownloadState {
   mimeType?: string;
   data?: string;
   eof?: boolean;
+  public?: { ok?: boolean; publicPath?: string; uri?: string; bytes?: number };
+}
+
+function finishNativeDownload(bridge: NativeDownloadBridge, id: string, received: number): DownloadPublicStorage {
+  try {
+    const result = parseNativeJson(bridge.finishDownload(id));
+    if (result.public?.ok && result.public.uri?.startsWith("content://media/") &&
+        result.public.publicPath && result.public.bytes === received) {
+      return { status: "published", path: result.public.publicPath };
+    }
+  } catch {
+    // Offline bytes are already durable. A public copy is a separate outcome.
+  }
+  return { status: "failed" };
+}
+
+export function downloadCompletionLabel(storage?: DownloadPublicStorage): string {
+  if (storage?.status === "published") return "Saved to Music/Shubhu";
+  if (storage?.status === "failed") return "Saved in app · public copy failed";
+  if (storage?.status === "app-only") return "Saved in app";
+  return "Downloaded";
+}
+
+function measureAudioDuration(blob: Blob): Promise<number | undefined> {
+  if (typeof document === "undefined") return Promise.resolve(undefined);
+  return new Promise(resolve => {
+    const audio = document.createElement("audio");
+    const url = URL.createObjectURL(blob);
+    const finish = (duration?: number) => {
+      clearTimeout(timer);
+      audio.onloadedmetadata = null;
+      audio.ondurationchange = null;
+      audio.onerror = null;
+      audio.removeAttribute("src");
+      audio.load();
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    const onMetadata = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) finish(audio.duration);
+    };
+    const timer = setTimeout(finish, 1800);
+    audio.preload = "metadata";
+    audio.onloadedmetadata = onMetadata;
+    audio.ondurationchange = onMetadata;
+    audio.onerror = () => finish();
+    audio.src = url;
+  });
 }
 
 function getNativeDownloadBridge(): NativeDownloadBridge | null {
@@ -442,6 +497,7 @@ class DownloadManager {
   private queue: QueueEntry[] = [];
   private controllers = new Map<string, AbortController>();
   private running = new Set<string>();
+  private finalizing = new Set<string>();
   /** Jobs aborted because connectivity was lost, not because the user cancelled. */
   private offlineInterrupted = new Set<string>();
   private completedListeners = new Set<CompletedListener>();
@@ -531,6 +587,7 @@ class DownloadManager {
     // Stop active byte streams immediately so a network drop is reported as a
     // failed, retryable download instead of hanging or writing a partial file.
     for (const [id, controller] of this.controllers) {
+      if (this.finalizing.has(id)) continue;
       this.offlineInterrupted.add(id);
       controller.abort();
     }
@@ -758,7 +815,7 @@ class DownloadManager {
 
   cancel(id: string): boolean {
     const job = this.jobs.get(id);
-    if (!job || !PENDING_STATUSES.includes(job.status)) return false;
+    if (!job || this.finalizing.has(id) || !PENDING_STATUSES.includes(job.status)) return false;
     this.queue = this.queue.filter((entry) => entry.track.id !== id);
     const nativeBridge = getNativeDownloadBridge();
     if (nativeBridge) {
@@ -845,6 +902,7 @@ class DownloadManager {
   }
 
   async remove(id: string): Promise<void> {
+    if (this.finalizing.has(id)) return;
     this.queue = this.queue.filter((entry) => entry.track.id !== id);
     const job = this.jobs.get(id);
     if (job) this.detachFromBatch(job);
@@ -868,6 +926,17 @@ class DownloadManager {
       }
       this.pump();
     }
+  }
+
+  /** Reconcile legacy records after the player has decoded their actual duration. */
+  notePlaybackDuration(id: string, duration: number) {
+    const record = this.records.get(id);
+    if (!record || !Number.isFinite(duration) || duration <= 0 ||
+        (record.durationMeasured && Math.abs((record.duration ?? 0) - duration) < 0.5)) return;
+    const measured = { duration, durationMeasured: true };
+    this.records.set(id, { ...record, ...measured });
+    this.emit();
+    void updateAudioMetadata(id, record.savedAt, measured).catch(() => {});
   }
 
   clearFinished(): void {
@@ -945,7 +1014,15 @@ class DownloadManager {
 
     const isYoutubeSource = source.sourceId === YOUTUBE_DOWNLOAD_SOURCE_ID;
     const downloadVideoId = entry.track.youtubeId || (isValidVideoId(entry.track.id) ? entry.track.id : "");
-    const nativeBridge = isYoutubeSource && downloadVideoId ? getNativeDownloadBridge() : null;
+    const androidBridge = getNativeDownloadBridge();
+    const nativeBridge = isYoutubeSource && downloadVideoId ? androidBridge : null;
+    let nativeNeedsCleanup = false;
+    const discardNative = () => {
+      if (!nativeBridge || !nativeNeedsCleanup) return;
+      nativeNeedsCleanup = false;
+      try { nativeBridge.cancelDownload(job.id); } catch { /* bridge closed */ }
+      try { nativeBridge.finishDownload(job.id); } catch { /* bridge closed */ }
+    };
 
     try {
       let chunks: Uint8Array[] = [];
@@ -954,6 +1031,7 @@ class DownloadManager {
       let nativeDone = false;
 
       if (nativeBridge && downloadVideoId) {
+        nativeNeedsCleanup = true;
         try {
           const result = await downloadViaNativeBridge({
             bridge: nativeBridge,
@@ -974,11 +1052,10 @@ class DownloadManager {
           contentType = result.mimeType || contentType;
           nativeDone = true;
         } catch (nativeErr) {
+          discardNative();
           if (controller.signal.aborted) throw nativeErr;
           // Native path failed: fall through to the server relay below.
           console.warn("[Downloads] Native download failed; trying server relay", nativeErr);
-        } finally {
-          try { nativeBridge.finishDownload(job.id); } catch { /* bridge closed */ }
         }
       }
 
@@ -1049,6 +1126,10 @@ class DownloadManager {
       }
 
       const blob = new Blob(chunks as BlobPart[], { type: contentType || source.mimeType });
+      const measuredDuration = await measureAudioDuration(blob);
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+      if (measuredDuration !== undefined) job.duration = measuredDuration;
+      this.finalizing.add(job.id);
       job.total = received;
       job.loaded = received;
       this.emit();
@@ -1070,6 +1151,7 @@ class DownloadManager {
         album: job.album,
         coverUrl: job.coverUrl,
         duration: job.duration,
+        durationMeasured: measuredDuration !== undefined,
         youtubeId: job.youtubeId,
         isPodcast: job.isPodcast,
         quality: job.quality,
@@ -1080,6 +1162,17 @@ class DownloadManager {
         groupTotal,
       });
 
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+      const publicStorage = nativeDone && nativeBridge
+        ? finishNativeDownload(nativeBridge, job.id, received)
+        : androidBridge ? { status: "app-only" as const } : undefined;
+      if (nativeDone) nativeNeedsCleanup = false;
+      job.publicStorage = publicStorage;
+      if (publicStorage) {
+        await updateAudioMetadata(job.id, savedAt, { publicStorage }).catch(() => {});
+      }
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+
       const record: DownloadCompletedRecord = {
         id: job.id,
         title: job.title,
@@ -1087,6 +1180,8 @@ class DownloadManager {
         album: job.album,
         coverUrl: job.coverUrl,
         duration: job.duration,
+        durationMeasured: measuredDuration !== undefined,
+        publicStorage,
         size: received,
         savedAt,
         youtubeId: job.youtubeId,
@@ -1119,6 +1214,8 @@ class DownloadManager {
       }
       this.emit();
     } finally {
+      discardNative();
+      this.finalizing.delete(job.id);
       this.controllers.delete(job.id);
       this.offlineInterrupted.delete(job.id);
       this.running.delete(job.id);

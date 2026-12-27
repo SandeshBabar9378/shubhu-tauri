@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { getActivePodcastsEnabled } from "@/lib/podcastSettings";
 import { getActiveRadioEnabled, getActiveRadioSearchEnabled } from "@/lib/radioSettings";
 import { isDesktopViewport } from "@/lib/theme";
+import { resolveAssetUrl } from "@/lib/offlineRuntime";
 
 export type SuggestionType = "song" | "artist" | "playlist" | "podcast" | "podcaster" | "radio";
 
@@ -75,7 +76,7 @@ function toRadioSuggestion(value: unknown): SearchSuggestion | null {
   // next/image in the suggestion row never rejects an unconfigured hostname.
   const favicon = typeof station.favicon === "string" ? station.favicon.trim() : "";
   const cover = /^https?:\/\//i.test(favicon)
-    ? `/api/image?url=${encodeURIComponent(favicon)}&size=80&q=80`
+    ? resolveAssetUrl(`/api/radio/favicon?url=${encodeURIComponent(favicon)}`)
     : "";
   return {
     type: "radio",

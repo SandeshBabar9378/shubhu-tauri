@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/lib/appRouter";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -154,6 +154,7 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
     collection.trackMetas
       .map((meta, index) => {
         const record = downloadRecords.find((item) => item.id === meta.id);
+        const track = metaToTrack(meta, downloads);
         const job = downloadJobs.find((item) => item.id === meta.id);
         const stored = Boolean(record || offlineIds.has(meta.id));
         const pendingLabel =
@@ -163,7 +164,9 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
 
         return {
           meta,
-          track: metaToTrack(meta, downloads),
+          track: record?.durationMeasured && record.duration !== undefined
+            ? { ...track, duration: record.duration }
+            : track,
           record,
           job,
           stored,

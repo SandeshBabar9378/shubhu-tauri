@@ -108,7 +108,7 @@ export function MobilePlayerDownloadButton({
       : state === "downloading"
         ? "Cancel download"
         : state === "done"
-          ? "Downloaded to this device"
+          ? download.completionLabel
           : state === "failed"
             ? "Retry download"
             : "Download";
@@ -116,12 +116,11 @@ export function MobilePlayerDownloadButton({
   const handleClick = () => {
     if (disabled) return;
     if (state === "downloading") {
-      download.cancel();
-      onNotify?.("Download cancelled");
+      if (download.cancel()) onNotify?.("Download cancelled");
       return;
     }
     if (state === "done") {
-      onNotify?.("Already downloaded on this device");
+      onNotify?.(download.completionLabel);
       return;
     }
     if (state === "failed" && download.retry()) {

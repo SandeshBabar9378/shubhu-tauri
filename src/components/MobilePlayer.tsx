@@ -1,8 +1,9 @@
 "use client";
 
+import { artworkCrossOrigin } from "@/lib/imageQuality";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/appRouter";
 import {
   AudioLines,
   Captions,
@@ -1850,7 +1851,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
       <img
         src={getStableTrackArtworkUrl(track, "hq", mode)}
         alt=""
-        crossOrigin="anonymous"
+        crossOrigin={artworkCrossOrigin(getStableTrackArtworkUrl(track, "hq", mode))}
         referrerPolicy="no-referrer"
         draggable={false}
         onError={(event) => {
@@ -1956,7 +1957,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
               <img
                 src={cover}
                 alt=""
-                crossOrigin="anonymous"
+                crossOrigin={artworkCrossOrigin(cover)}
                 referrerPolicy="no-referrer"
                 onError={(event) => {
                   applyStableArtworkFallback(event.currentTarget);
@@ -2010,7 +2011,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                 <img
                   src={cover}
                   alt=""
-                  crossOrigin="anonymous"
+                  crossOrigin={artworkCrossOrigin(cover)}
                   referrerPolicy="no-referrer"
                   onError={(event) => {
                     applyStableArtworkFallback(event.currentTarget);
@@ -2139,7 +2140,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                       <img
                         src={nextNeighbourUrl}
                         alt=""
-                        crossOrigin="anonymous"
+                        crossOrigin={artworkCrossOrigin(nextNeighbourUrl)}
                         referrerPolicy="no-referrer"
                         draggable={false}
                       />
@@ -2160,7 +2161,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                       <img
                         src={prevNeighbourUrl}
                         alt=""
-                        crossOrigin="anonymous"
+                        crossOrigin={artworkCrossOrigin(prevNeighbourUrl)}
                         referrerPolicy="no-referrer"
                         draggable={false}
                       />
@@ -2184,7 +2185,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                       <img
                         src={cover}
                         alt={currentTrack.title}
-                        crossOrigin="anonymous"
+                        crossOrigin={artworkCrossOrigin(cover)}
                         referrerPolicy="no-referrer"
                         draggable={false}
                         onError={(event) => {
@@ -2360,7 +2361,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                       <img
                         src={nextNeighbourUrl}
                         alt=""
-                        crossOrigin="anonymous"
+                        crossOrigin={artworkCrossOrigin(nextNeighbourUrl)}
                         referrerPolicy="no-referrer"
                         draggable={false}
                       />
@@ -2381,7 +2382,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                       <img
                         src={prevNeighbourUrl}
                         alt=""
-                        crossOrigin="anonymous"
+                        crossOrigin={artworkCrossOrigin(prevNeighbourUrl)}
                         referrerPolicy="no-referrer"
                         draggable={false}
                       />
@@ -2405,7 +2406,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                       <img
                         src={cover}
                         alt={currentTrack.title}
-                        crossOrigin="anonymous"
+                        crossOrigin={artworkCrossOrigin(cover)}
                         referrerPolicy="no-referrer"
                         draggable={false}
                         style={
@@ -3158,7 +3159,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
               <img
                 src={cover}
                 alt=""
-                crossOrigin="anonymous"
+                crossOrigin={artworkCrossOrigin(cover)}
                 referrerPolicy="no-referrer"
                 onError={(event) => {
                   applyStableArtworkFallback(event.currentTarget);
@@ -3351,7 +3352,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
               <img
                 src={cover}
                 alt=""
-                crossOrigin="anonymous"
+                crossOrigin={artworkCrossOrigin(cover)}
                 referrerPolicy="no-referrer"
                 onError={(event) => {
                   applyStableArtworkFallback(event.currentTarget);

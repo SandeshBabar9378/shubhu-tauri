@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter } from "@/lib/appRouter";
 import { Home, Search, Library, Plus, Heart, ChevronLeft, ChevronRight, Settings, Download, Podcast, Radio } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { PlaylistCollage } from "./PlaylistCollage";

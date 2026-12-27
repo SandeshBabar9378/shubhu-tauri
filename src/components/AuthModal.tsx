@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter } from "@/lib/appRouter";
 import { X, Mail, KeyRound, Loader2 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { showSettingSaved } from "@/lib/settingsFeedback";

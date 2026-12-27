@@ -10,7 +10,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/appRouter";
 import { Mic2 } from "lucide-react";
 import type { Track } from "@/lib/types";
 import { getDefaultArtworkFallbackUrl, normalizeArtworkUrl } from "@/lib/artwork";

@@ -35,6 +35,8 @@ export interface Track {
   fileSize?: number;
   /** "test" marks the isolated temporary provider; "mediastore" for Android native music. */
   source?: "test" | "youtube" | "external" | "mediastore";
+  /** Android MediaStore URI used only by the native audio transport. */
+  contentUri?: string;
   isTest?: boolean;
   /** True for a podcast episode, so the player can show episode controls. */
   isPodcast?: boolean;

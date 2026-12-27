@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
+import Link from "@/lib/appRouter";
 import { Cloud, CloudOff, LogOut } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { AuthModal, type AuthMode } from "@/components/AuthModal";

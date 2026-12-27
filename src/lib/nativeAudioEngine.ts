@@ -45,6 +45,8 @@ export interface NativeTrackRequest {
   localBlob?: Blob;
   /** Stable key used to store the local file on the device. */
   localKey?: string;
+  /** Android MediaStore item. Media3 reads this directly via ContentResolver. */
+  contentUri?: string;
 }
 
 export interface NativeAudioCallbacks {
@@ -474,10 +476,10 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
       }
 
       const bridge = getBridge();
-      const streamUrl =
-        request.localBlob && request.localKey && bridge
+      const streamUrl = request.contentUri ??
+        (request.localBlob && request.localKey && bridge
           ? await uploadLocalBlob(bridge, request.localKey, request.localBlob)
-          : await resolveNativeStreamUrl(request.videoId, request.quality || "high");
+          : await resolveNativeStreamUrl(request.videoId, request.quality || "high"));
       if (disposed || gen !== generation) return;
 
       let state = await callApi<NativeAudioState>("set_source", {

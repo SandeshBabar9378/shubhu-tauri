@@ -11,6 +11,7 @@
  */
 
 import type { Track } from "@/lib/types";
+import { useSyncExternalStore } from "react";
 
 export type AudioPermissionStatus =
   | "not_requested"
@@ -155,11 +156,10 @@ let snapshot: LocalMusicSnapshot = {
   lastError: null,
 };
 
-let snapshotVersion = 0;
+const serverSnapshot = snapshot;
 
 function emitLocal(next: Partial<LocalMusicSnapshot>) {
   snapshot = { ...snapshot, ...next };
-  snapshotVersion += 1;
   storeListeners.forEach((listener) => {
     try {
       listener();
@@ -180,9 +180,15 @@ export function subscribeLocalMusic(listener: StoreListener): () => void {
   };
 }
 
+export function useLocalMusic() {
+  return useSyncExternalStore(subscribeLocalMusic, getLocalMusicSnapshot, () => serverSnapshot);
+}
+
 function applyScanResult(result: LocalScanResult | null) {
   if (!result) return;
-  const songs = Array.isArray(result.songs) ? result.songs.filter((s) => s && s.contentUri) : [];
+  const songs = result.granted && Array.isArray(result.songs)
+    ? result.songs.filter((song) => song?.contentUri?.startsWith("content://media/"))
+    : [];
   emitLocal({
     ready: true,
     localAvailable: isNativeLocalMusicAvailable(),
@@ -209,6 +215,7 @@ function applyPermission(payload: AudioPermissionPayload | null) {
     localAvailable: isNativeLocalMusicAvailable(),
     granted: derivedGranted,
     permissionStatus: status || (derivedGranted ? "granted" : snapshot.permissionStatus),
+    ...(!derivedGranted ? { songs: [] } : {}),
   });
   if (derivedGranted && snapshot.songs.length === 0) {
     // Permission just arrived; load the cached/current scan.
@@ -440,7 +447,7 @@ export function getTrackContentUri(track: Track | null | undefined): string | nu
   if (!track) return null;
   const candidate = track as Track & { contentUri?: string; localUri?: string };
   const uri = candidate.contentUri || candidate.localUri;
-  return typeof uri === "string" && uri.length > 0 ? uri : null;
+  return typeof uri === "string" && uri.startsWith("content://media/") ? uri : null;
 }
 
 export function nativeSongToTrack(song: NativeLocalSong): Track {
@@ -455,13 +462,9 @@ export function nativeSongToTrack(song: NativeLocalSong): Track {
     album: song.album || "Unknown Album",
     coverUrl,
     duration: durationMs > 0 ? Math.round(durationMs / 1000) : 0,
-    isLocal: true,
     contentUri: song.contentUri,
-    localUri: song.contentUri,
     source: "mediastore",
-    localFilePath: song.relativePath || undefined,
-    mimeType: song.mimeType || undefined,
-  } as Track;
+  };
 }
 
 export function getLocalTracksFromSnapshot(snap: LocalMusicSnapshot = snapshot): Track[] {

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Radio as RadioIcon } from "lucide-react";
 import type { RadioStation } from "@/lib/radio/types";
+import { resolveAssetUrl } from "@/lib/offlineRuntime";
 
 /** Stable 0..359 hue per station so fallback art looks intentional. */
 export function stationHue(station: Pick<RadioStation, "id" | "name">): number {
@@ -60,7 +61,7 @@ export function StationArt({
   const showImage = Boolean(station.favicon) && !failed;
   const hue = stationHue(station);
   const proxiedFavicon = station.favicon
-    ? `/api/radio/favicon?url=${encodeURIComponent(station.favicon)}`
+    ? resolveAssetUrl(`/api/radio/favicon?url=${encodeURIComponent(station.favicon)}`)
     : null;
 
   return (

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { usePlayer } from "@/context/PlayerContext";
-import type { DownloadJob, DownloadStatus } from "@/lib/downloadManager";
+import { downloadCompletionLabel, type DownloadJob, type DownloadStatus } from "@/lib/downloadManager";
 import type { Track } from "@/lib/types";
 
 /**
@@ -15,6 +15,7 @@ export function useDownload(track: Track | null) {
     downloads,
     downloadProgress,
     downloadJobs,
+    downloadRecords,
     downloadTrack,
     removeDownload,
     cancelDownload,
@@ -26,6 +27,8 @@ export function useDownload(track: Track | null) {
   const offline = id ? offlineIds.has(id) : false;
   const inList = id ? downloads.some((item) => item.id === id) : false;
   const job: DownloadJob | undefined = id ? downloadJobs.find((item) => item.id === id) : undefined;
+  const publicStorage = job?.publicStorage ?? downloadRecords.find((item) => item.id === id)?.publicStorage;
+  const completionLabel = downloadCompletionLabel(publicStorage);
   const status: DownloadStatus | undefined = job?.status ?? (offline ? "completed" : undefined);
   const busy = status === "queued" || status === "downloading";
   const streamProgress = job?.status === "downloading" && job.total > 0
@@ -78,7 +81,7 @@ export function useDownload(track: Track | null) {
   }, [busy, id, offline, removeDownload, downloadTrack, retryDownload, status, track]);
 
   const cancel = useCallback(() => {
-    if (id) cancelDownload(id);
+    return id ? cancelDownload(id) : false;
   }, [cancelDownload, id]);
 
   const retry = useCallback(() => {
@@ -100,6 +103,7 @@ export function useDownload(track: Track | null) {
     error,
     status,
     job,
+    completionLabel,
     toggle,
     cancel,
     retry,

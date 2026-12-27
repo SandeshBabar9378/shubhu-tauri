@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Mic, Radio, Search, Settings } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/appRouter";
 import { usePlayer } from "@/context/PlayerContext";
 import { useJam } from "@/context/JamContext";
 import { useAppShell } from "@/context/AppShellContext";

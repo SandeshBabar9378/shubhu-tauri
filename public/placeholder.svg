@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="300" height="300">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b1b22"/>
+      <stop offset="55%" stop-color="#101014"/>
+      <stop offset="100%" stop-color="#07070a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="62%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="note" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect width="300" height="300" fill="url(#bg)"/>
+  <rect width="300" height="300" fill="url(#glow)"/>
+  <!-- Vinyl disc -->
+  <circle cx="150" cy="150" r="86" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+  <circle cx="150" cy="150" r="66" fill="#17171d" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+  <circle cx="150" cy="150" r="50" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="2"/>
+  <circle cx="150" cy="150" r="36" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="2"/>
+  <circle cx="150" cy="150" r="20" fill="url(#note)" opacity="0.95"/>
+  <circle cx="150" cy="150" r="6" fill="#07070a"/>
+  <!-- Music note -->
+  <path d="M199 70v92.5a19 19 0 1 1-11-17.3V98l-46 10v64.5a19 19 0 1 1-11-17.3V84l68-14z" fill="url(#note)" opacity="0.95"/>
+</svg>

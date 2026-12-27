@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter } from "@/lib/appRouter";
+import { usePathname as useNextPathname } from "next/navigation";
+import { isBundledShell } from "@/lib/offlineRuntime";
+import { BundledDetail } from "@/components/BundledDetail";
 import { Sidebar } from "@/components/Sidebar";
 import { Navbar } from "@/components/Navbar";
 import { Player } from "@/components/Player";
@@ -44,6 +47,9 @@ export function AppShell({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const documentPath = useNextPathname();
+  const bundledDetail = isBundledShell() && pathname !== "/" &&
+    (documentPath === "/" || documentPath === "/index.html");
   const { addToPlaylist } = usePlayer();
   const { theme } = useTheme();
 
@@ -351,7 +357,8 @@ export function AppShell({
 
           <div className="relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden">
             <React.Fragment key={artworkReady ? "artwork-ready" : "artwork-initial"}>
-              {children}
+              <div className={bundledDetail ? "hidden" : "contents"}>{children}</div>
+              {bundledDetail && <BundledDetail key={pathname} pathname={pathname} />}
             </React.Fragment>
           </div>
 
