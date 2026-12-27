@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter } from "@/lib/appRouter";
+import { usePathname, useRouter, resetRouteContext, routeFrames, ensureBundledBackAnchor, restoreBundledRoute } from "@/lib/appRouter";
 import { usePathname as useNextPathname } from "next/navigation";
 import { isBundledShell } from "@/lib/offlineRuntime";
 import { BundledDetail } from "@/components/BundledDetail";
@@ -27,9 +27,10 @@ import { setOgChromeCompact, useOgScrollChrome } from "@/hooks/useOgScrollChrome
 import type { Track } from "@/lib/types";
 import {
   DEFAULT_SHELL_VIEW,
-  DETAIL_FROM_SHELL_KEY,
   SHELL_NAV_STORAGE_KEY,
+  ROUTE_NAV_KEY,
   getBackLabel,
+  isMainShellView,
   parseShellNav,
   pushView,
   popView,
@@ -50,14 +51,15 @@ export function AppShell({
   const documentPath = useNextPathname();
   const bundledDetail = isBundledShell() && pathname !== "/" &&
     (documentPath === "/" || documentPath === "/index.html");
-  const { addToPlaylist } = usePlayer();
+  const settingsChromeOnly = phoneChromeOnly || pathname === "/settings";
+  const { addToPlaylist, mobileExpanded, setMobileExpanded } = usePlayer();
   const { theme } = useTheme();
 
   // OG phone chrome shrinks on scroll down and expands on scroll up.
   useOgScrollChrome(theme);
 
   // Laptop keyboard control: Space (play/pause), ArrowRight (next), ArrowLeft (previous).
-  useKeyboardShortcuts(!phoneChromeOnly);
+  useKeyboardShortcuts(!settingsChromeOnly);
 
   // Every shell view keeps its opener on a stack. Back always restores that
   // opener (Home / Search / Library / Liked / Recent / Downloads / playlist),
@@ -108,6 +110,12 @@ export function AppShell({
     let restored: ShellNavState = { currentView: DEFAULT_SHELL_VIEW, stack: [] };
     try {
       restored = parseShellNav(window.sessionStorage.getItem(SHELL_NAV_STORAGE_KEY));
+      // A newly opened standalone detail has no valid in-app parent context.
+      if (pathname !== "/") {
+        const prior = JSON.parse(window.sessionStorage.getItem(ROUTE_NAV_KEY) || "null")?.paths;
+        const last = Array.isArray(prior) ? prior[prior.length - 1] : undefined;
+        if (typeof last !== "string" || last.split(/[?#]/)[0] !== pathname) restored = initialNav;
+      }
     } catch {
       // Private browsing can block storage; defaults are safe.
     }
@@ -187,58 +195,69 @@ export function AppShell({
 
   const applyNav = useCallback((next: ShellNavState) => {
     navRef.current = next;
+    try { window.sessionStorage.setItem(SHELL_NAV_STORAGE_KEY, JSON.stringify(next)); } catch {}
     setCurrentViewState(next.currentView);
     setViewStack(next.stack);
     setOgChromeCompact(false);
   }, []);
 
-  // Shell views all live on Home. Entering one remembers the view we left, even
-  // when the user jumped here from a routed detail page.
   const setCurrentView = useCallback((view: string) => {
     const next = pushView(navRef.current, view);
     if (next !== navRef.current) applyNav(next);
-    if (pathname !== "/") router.push("/");
+    if (pathname !== "/" || isMainShellView(view)) resetRouteContext();
+    if (pathname !== "/") router.replace("/");
   }, [applyNav, pathname, router]);
 
-  // Back for shell views: pop the stack instead of assuming Library.
-  const goBack = useCallback(() => {
-    applyNav(popView(navRef.current));
-    if (pathname !== "/") router.push("/");
-  }, [applyNav, pathname, router]);
-
-  // A detail route opened from this shell gets a marker. Its Back button then
-  // uses browser history, which returns to the exact shell view (or the detail
-  // page) the user came from. Fresh deep links fall back to Home.
-  const previousPathRef = useRef(pathname);
-  useEffect(() => {
-    try {
-      if (pathname === "/") {
-        window.sessionStorage.removeItem(DETAIL_FROM_SHELL_KEY);
-      } else if (previousPathRef.current !== pathname) {
-        // Any client-side detail navigation (including detail → detail) is
-        // in-app history, so Back can safely follow the browser stack.
-        window.sessionStorage.setItem(DETAIL_FROM_SHELL_KEY, "1");
+  useEffect(() => { if (pathname === "/settings") applyNav({ currentView: "home", stack: [] }); }, [pathname, applyNav]);
+  // All Back entry points use the same layer > expanded player > route > shell priority.
+  const handleBack = useCallback((): boolean => {
+      if (isProfileOpen) { setIsProfileOpen(false); return true; }
+      if (isCreatePlaylistOpen) { setIsCreatePlaylistOpen(false); setPendingPlaylistTrack(null); return true; }
+      if (isImportPlaylistOpen) { setIsImportPlaylistOpen(false); return true; }
+      const layer = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [role="menu"], dialog[open], .shubhu-track-sheet-backdrop'))
+        .filter(el => !el.matches(".shubhu-mp-root") && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden").pop();
+      const playerOverlay = document.querySelector<HTMLElement>(".shubhu-mp-overlay");
+      if (playerOverlay?.getClientRects().length) { playerOverlay.click(); return true; }
+      if (layer || document.documentElement.dataset.shubhuSheet === "open") {
+        const close = layer?.querySelector<HTMLElement>('button[aria-label^="Close"],button[aria-label="Dismiss"]');
+        if (close) close.click();
+        else {
+          const escape = () => new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+          (layer || document.body).dispatchEvent(escape());
+        }
+        return true;
       }
-    } catch {
-      // Storage is optional; the fallback still lands on Home.
-    }
-    previousPathRef.current = pathname;
-  }, [pathname]);
+      if (mobileExpanded) { setMobileExpanded(false); return true; }
+      if (pathname !== "/") { router.back(); return true; }
+      if (navRef.current.currentView !== "home") { applyNav(popView(navRef.current)); return true; }
+      return false;
+  }, [pathname, router, applyNav, mobileExpanded, setMobileExpanded, isProfileOpen, isCreatePlaylistOpen, isImportPlaylistOpen]);
+  const goBack = useCallback(() => { handleBack(); }, [handleBack]);
+  const detailBack = goBack;
 
-  const detailBack = useCallback(() => {
-    let fromShell = false;
-    try {
-      fromShell = window.sessionStorage.getItem(DETAIL_FROM_SHELL_KEY) === "1";
-    } catch {
-      // Fall through to the safe Home landing.
-    }
-    if (fromShell) {
-      router.back();
-      return;
-    }
-    applyNav({ currentView: DEFAULT_SHELL_VIEW, stack: [] });
-    router.push("/");
-  }, [applyNav, router]);
+  useEffect(() => {
+    const w = window as Window & { __shubhuBack?: () => boolean };
+    w.__shubhuBack = handleBack;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "BrowserBack" || (e.altKey && e.key === "ArrowLeft")) {
+        if (handleBack() || isBundledShell()) { e.preventDefault(); e.stopPropagation(); }
+      }
+    };
+    const mouse = (e: MouseEvent) => { if (e.button === 3 && handleBack()) e.preventDefault(); };
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("mouseup", mouse);
+    ensureBundledBackAnchor();
+    const pop = (e: PopStateEvent) => {
+      if (isBundledShell() && ["/", "/index.html"].includes(window.location.pathname)) {
+        handleBack();
+        restoreBundledRoute();
+        ensureBundledBackAnchor();
+        e.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("popstate", pop, true);
+    return () => { if (w.__shubhuBack === handleBack) delete w.__shubhuBack; window.removeEventListener("keydown", key, true); window.removeEventListener("mouseup", mouse); window.removeEventListener("popstate", pop, true); };
+  }, [handleBack]);
 
   const openProfile = useCallback(() => setIsProfileOpen(true), []);
   const openImportPlaylist = useCallback(() => setIsImportPlaylistOpen(true), []);
@@ -326,16 +345,16 @@ export function AppShell({
           onOpenCreatePlaylist={() => openCreatePlaylist(null)}
           collapsed={sidebarCollapsed}
           onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
-          hideDesktop={phoneChromeOnly}
-          hideMobile={phoneChromeOnly}
+          hideDesktop={settingsChromeOnly}
+          hideMobile={settingsChromeOnly}
         />
 
         <div className="relative flex-1 flex flex-col h-full overflow-hidden bg-transparent">
           {/* Phone Home sits on the themed background; the night-sky scene lives inside MobileHome. */}
-          {currentView === "home" && !phoneChromeOnly && (
+          {currentView === "home" && !settingsChromeOnly && (
             <div className="sm:hidden absolute inset-0 z-0 bg-[var(--background)] pointer-events-none" aria-hidden="true" />
           )}
-          {!phoneChromeOnly && (
+          {!settingsChromeOnly && (
             <Navbar
               searchQuery={searchQuery}
               onSearchChange={handleSearchChange}
@@ -358,21 +377,25 @@ export function AppShell({
           <div className="relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden">
             <React.Fragment key={artworkReady ? "artwork-ready" : "artwork-initial"}>
               <div className={bundledDetail ? "hidden" : "contents"}>{children}</div>
-              {bundledDetail && <BundledDetail key={pathname} pathname={pathname} />}
+              {bundledDetail && routeFrames().map((frame, index, frames) => (
+                <div key={`${index}:${frame}`} className={index === frames.length - 1 ? "contents" : "hidden"}>
+                  <BundledDetail pathname={frame.split(/[?#]/, 1)[0]} />
+                </div>
+              ))}
             </React.Fragment>
           </div>
 
-          <Player embedded hideDesktop={phoneChromeOnly} hideMobile={phoneChromeOnly} />
+          <Player embedded hideDesktop={settingsChromeOnly} hideMobile={settingsChromeOnly} />
         </div>
 
-        {!phoneChromeOnly && (
+        {!settingsChromeOnly && (
           <RightPanel
             isOpen={showRightPanel}
             onClose={() => setShowRightPanel(false)}
           />
         )}
 
-        {!phoneChromeOnly && <JamPanel />}
+        {!settingsChromeOnly && <JamPanel />}
         <JamReactionLayer />
 
         <SharedSongPlayer />

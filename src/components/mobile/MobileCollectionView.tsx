@@ -12,6 +12,8 @@ import {
   Shuffle,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { CollectionDownloadButton, DownloadIndicator, DownloadActivity } from "@/components/DownloadIndicator";
+import type { DownloadGroupInfo } from "@/lib/downloadManager";
 import { downloadCompletionLabel } from "@/lib/downloadManager";
 import { AppShellContext } from "@/context/AppShellContext";
 import { useDataMode } from "@/hooks/useDataMode";
@@ -75,6 +77,7 @@ export interface MobileCollectionViewProps {
   showDownloadStorage?: boolean;
   /** Owned playlist id: enables swipe to remove from this playlist. */
   playlistId?: string;
+  downloadGroup?: DownloadGroupInfo;
 }
 
 function formatDuration(seconds: number): string {
@@ -123,6 +126,7 @@ export function MobileCollectionView({
   resetKey,
   showDownloadStorage = false,
   playlistId,
+  downloadGroup,
 }: MobileCollectionViewProps) {
   const { playTrack, playShuffledQueue, currentTrack, isPlaying, downloadRecords } = usePlayer();
   const { mode } = useDataMode();
@@ -358,6 +362,7 @@ export function MobileCollectionView({
                 >
                   <Shuffle aria-hidden="true" />
                 </button>
+                {downloadGroup && <CollectionDownloadButton tracks={visibleTracks} group={downloadGroup} className="shubhu-map-ts-round" onNotice={showToast}/>}
                 {secondaryAction ? (
                   <button
                     type="button"
@@ -379,6 +384,7 @@ export function MobileCollectionView({
               {totalDurationLabel ? ` · ${totalDurationLabel}` : ""}
             </p>
             {notice ? <p className="shubhu-mpl-notice">{notice}</p> : null}
+            {showDownloadStorage && <DownloadActivity />}
             <div className="shubhu-map-ts-list">
               {visibleTracks.length === 0 ? (
                 <div className="shubhu-mpl-empty">
@@ -439,6 +445,7 @@ export function MobileCollectionView({
                           )}
                         </span>
                       </button>
+                      <DownloadIndicator track={track} />
                       <button
                         type="button"
                         className="shubhu-map-row-more"

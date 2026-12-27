@@ -20,11 +20,11 @@ export function DownloadStatusList({ tracks }: { tracks: Track[] }) {
           const storage = job?.publicStorage ?? downloadRecords.find((item) => item.id === track.id)?.publicStorage;
           const offline = offlineIds.has(track.id);
           const isCurrent = currentTrack?.id === track.id;
-          const label = offline
+          const label = job?.status === "publishing" ? "Preparing public copy" : offline
             ? downloadCompletionLabel(storage)
             : job?.status === "downloading"
               ? job.total > 0
-                ? `Downloading ${Math.round((job.loaded / job.total) * 100)}%`
+                ? `Downloading ${Math.min(99, Math.round((job.loaded / job.total) * 100))}%`
                 : "Downloading…"
               : job?.status === "queued"
                 ? "Queued"

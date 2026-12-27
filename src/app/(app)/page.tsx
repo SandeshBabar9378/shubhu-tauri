@@ -30,7 +30,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import Link from "@/lib/appRouter";
-import { useRouter } from "@/lib/appRouter";
+import { useRouter, usePathname } from "@/lib/appRouter";
 import { TrackRow } from "@/components/TrackRow";
 import { SearchResultRow } from "@/components/home/SearchResultRow";
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
@@ -44,6 +44,7 @@ import { useDominantColor } from "@/hooks/useDominantColor";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
 import { PlaylistCollage } from "@/components/PlaylistCollage";
+import { CollectionDownloadButton, DownloadActivity } from "@/components/DownloadIndicator";
 import { MobileCollectionView } from "@/components/mobile/MobileCollectionView";
 import { MobileHome } from "@/components/home/MobileHome";
 import { MobileHomeOld } from "@/components/home/MobileHomeOld";
@@ -293,6 +294,17 @@ export default function Home() {
   const { enabled: radioSearchEnabled } = useRadioSearchEnabled();
 
   const homeScrollerRef = useRef<HTMLElement | null>(null);
+  const shellPathname = usePathname();
+  const viewScrollPositions = useRef(new Map<string, number>());
+  useEffect(() => {
+    const scroller = homeScrollerRef.current;
+    if (!scroller || shellPathname !== "/") return;
+    const restoreTop = viewScrollPositions.current.get(currentView) ?? 0;
+    const frame = requestAnimationFrame(() => { scroller.scrollTop = restoreTop; });
+    const remember = () => { if (scroller.getClientRects().length) viewScrollPositions.current.set(currentView, scroller.scrollTop); };
+    scroller.addEventListener("scroll", remember, { passive: true });
+    return () => { cancelAnimationFrame(frame); scroller.removeEventListener("scroll", remember); };
+  }, [currentView, shellPathname]);
   // Low mode turns off the automatic next-track (Smart Queue) prefetch.
   // Memoized so TrackRow props and callbacks stay referentially stable.
   const playOptions = useMemo(
@@ -1560,26 +1572,7 @@ export default function Home() {
     setShareNotice("Added to queue");
   };
 
-  const handleDownloadCustomPlaylist = async () => {
-    if (!activeCustomPlaylist?.tracks?.length) return;
-    const result = await downloadTracks(activeCustomPlaylist.tracks, {
-      kind: "playlist",
-      id: `playlist:${activeCustomPlaylist.id}`,
-      title: activeCustomPlaylist.name,
-      index: 0,
-      total: activeCustomPlaylist.tracks.length,
-      artworkUrl: activeCustomPlaylist.coverUrl || undefined,
-      author: activeCustomPlaylist.userId || undefined,
-      description: activeCustomPlaylist.description || undefined,
-    });
-    setDownloadNotice(
-      result.added.length > 0
-        ? `Downloading ${result.added.length} of ${activeCustomPlaylist.tracks.length} songsâ€¦`
-        : result.duplicates.length > 0
-          ? "Those songs are already downloaded or queued."
-          : "No songs here have a legal download source.",
-    );
-  };
+
 
   const handleDeletePlaylist = async () => {
     if (!activeCustomPlaylist) return;
@@ -3292,6 +3285,7 @@ export default function Home() {
               <div className="sm:hidden -mx-4 -mt-4 -mb-[calc(var(--mobile-chrome-height)+22px)]">
                 <MobileCollectionView
                   title="Liked Songs"
+                  downloadGroup={{ kind: "playlist", id: "playlist:liked", title: "Liked Songs" }}
                   icon={<Heart aria-hidden="true" fill="currentColor" />}
                   tracks={likedTracks}
                   emptyTitle="Songs you like will appear here"
@@ -3350,6 +3344,7 @@ export default function Home() {
                   >
                     <AnimatedShuffle active={isShuffle} className="w-5 h-5" />
                   </button>
+                  <CollectionDownloadButton tracks={likedTracks} group={{ kind: "playlist", id: "playlist:liked", title: "Liked Songs" }} className="w-11 h-11 rounded-full border border-white/10 flex items-center justify-center" />
                 </div>
               )}
 
@@ -3431,6 +3426,7 @@ export default function Home() {
                   <Download className="w-5 h-5 text-[var(--theme-icon)]" />
                   <h1 className="text-2xl font-extrabold text-white tracking-tight">Downloads</h1>
                 </div>
+                <DownloadActivity />
                 <div className="bg-neutral-950/40 rounded-2xl border border-neutral-900/60 p-2 divide-y divide-neutral-900">
                   {downloads.length === 0 ? (
                     <div className="py-16 text-center text-neutral-500">
@@ -4408,13 +4404,7 @@ export default function Home() {
                   )}
 
                   {activeCustomPlaylist.tracks && activeCustomPlaylist.tracks.length > 0 && (
-                    <button
-                      onClick={() => void handleDownloadCustomPlaylist()}
-                      className="sm:hidden flex min-h-11 items-center gap-2 rounded-full border border-[rgba(var(--theme-accent-rgb),0.4)] bg-[rgba(var(--theme-accent-rgb),0.1)] px-4 py-2 text-xs font-semibold text-[var(--theme-accent-strong)] cursor-pointer"
-                    >
-                      <DownloadCloud className="w-4 h-4" />
-                      Download Playlist
-                    </button>
+                    <CollectionDownloadButton tracks={activeCustomPlaylist.tracks} group={{ kind: "playlist", id: `playlist:${activeCustomPlaylist.id}`, title: activeCustomPlaylist.name, artworkUrl: activeCustomPlaylist.coverUrl }} className="flex w-11 h-11 items-center justify-center rounded-full border border-white/15" onNotice={setDownloadNotice} />
                   )}
 
                   {downloadNotice && (

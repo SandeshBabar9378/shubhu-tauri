@@ -5,6 +5,7 @@ import { useRouter } from "@/lib/appRouter";
 import { ARTIST_PAGE_SLUG_RE } from "@/lib/artistPage";
 import { getPodcastCategory } from "@/lib/podcasts";
 
+const Settings = lazy(() => import("@/app/settings/page"));
 const Album = lazy(() => import("@/app/(app)/album/[id]/AlbumView").then(m => ({ default: m.AlbumView })));
 const Artist = lazy(() => import("@/app/(app)/artist/[id]/ArtistView").then(m => ({ default: m.ArtistView })));
 const ArtistPage = lazy(() => import("@/app/(app)/u/[slug]/ArtistPageView").then(m => ({ default: m.ArtistPageView })));
@@ -31,6 +32,7 @@ export function BundledDetail({ pathname }: { pathname: string }) {
   const id = decodeSegment(rawId);
   let content: React.ReactNode;
   switch (section) {
+    case "settings": content = <Settings />; break;
     case "album": content = <Album id={id} />; break;
     case "artist": content = ARTIST_PAGE_SLUG_RE.test(id) ? <ArtistPage slug={id} /> : <Artist id={id} />; break;
     case "u": content = <ArtistPage slug={id} />; break;

@@ -1,4 +1,5 @@
 "use client";
+import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, Disc3, Download, Play, Check, Plus, MoreVertical, Mic2 } from "lucide-react";
@@ -246,6 +247,7 @@ export function AlbumView({ id }: { id: string }) {
             plusActive={isAlbumSaved}
             plusLabel={isAlbumSaved ? "Remove from Library" : "Add to Library"}
             onDownload={() => void handleDownloadAlbum()}
+            downloadGroup={{ kind: "album", id: `album:${id}`, title: album.title, artworkUrl: albumArtwork }}
             notice={downloadNotice}
           />
         </div>
@@ -258,6 +260,7 @@ export function AlbumView({ id }: { id: string }) {
             artwork={album ? albumArtwork : null}
             metaLabel="Album"
             tracks={tracks}
+            downloadGroup={{ kind: "album", id: `album:${id}`, title: album?.title || "Album", artworkUrl: albumArtwork }}
             loading={loading}
             loadingText="Loading album…"
             error={!loading && !album ? error || "Album not found" : null}
@@ -421,15 +424,7 @@ export function AlbumView({ id }: { id: string }) {
                   {isAlbumSaved ? <Check className="w-[18px] h-[18px]" /> : <Plus className="w-[18px] h-[18px]" />}
                 </button>
                 {tracks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadAlbum()}
-                    className="ml-auto w-11 h-11 shrink-0 rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300 flex items-center justify-center hover:border-emerald-400/50 hover:bg-emerald-500/10 hover:text-emerald-300 active:scale-95 active:bg-emerald-500/20 transition-all cursor-pointer"
-                    title="Download Album"
-                    aria-label="Download Album"
-                  >
-                    <Download className="w-5 h-5" />
-                  </button>
+                  <CollectionDownloadButton tracks={tracks} group={{ kind: "album", id: `album:${id}`, title: album?.title || "Album", artworkUrl: albumArtwork }} className="ml-auto w-11 h-11 shrink-0 rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300 flex items-center justify-center" onNotice={setDownloadNotice} />
                 )}
               </div>
               {downloadNotice && (

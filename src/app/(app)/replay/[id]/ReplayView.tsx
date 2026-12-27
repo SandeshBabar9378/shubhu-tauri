@@ -1,4 +1,5 @@
 "use client";
+import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 /**
  * One Replay period as a routed collection page: banner artwork with the
@@ -174,12 +175,6 @@ export function ReplayView({ id }: { id: string }) {
     return "Added to library";
   };
 
-  // Download is a placeholder for now: save the replay, then show the note.
-  const handleDownloadFeature = async (): Promise<string> => {
-    if (card && !inLibrary) await handleAddToLibrary();
-    return "Download feature coming soon";
-  };
-
   const handleDownload = async () => {
     if (!card || tracks.length === 0) return;
     const result = await downloadTracks(tracks, {
@@ -224,7 +219,7 @@ export function ReplayView({ id }: { id: string }) {
     },
     {
       label: "Download",
-      onClick: handleDownloadFeature,
+      onClick: handleDownload,
     },
   ];
 
@@ -238,6 +233,7 @@ export function ReplayView({ id }: { id: string }) {
           artwork={card ? artwork : null}
           metaLabel="Replay"
           tracks={tracks}
+            downloadGroup={{ kind: "playlist", id: `replay:${card?.id ?? id}`, title: card?.label || "Replay", artworkUrl: artwork }}
           loading={loading}
           loadingText="Loading replay…"
           error={error && !card ? error : null}
@@ -403,21 +399,7 @@ export function ReplayView({ id }: { id: string }) {
                 {inLibrary ? "In your library" : adding ? "Adding…" : "Add to library"}
               </button>
 
-              <button
-                type="button"
-                onClick={() => void handleDownload()}
-                disabled={tracks.length === 0}
-                aria-label="Download replay"
-                title="Download"
-                className="ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-all active:scale-95 disabled:opacity-50"
-                style={{
-                  borderColor: "var(--theme-border)",
-                  backgroundColor: "rgba(23,23,23,0.9)",
-                  color: "#d4d4d4",
-                }}
-              >
-                <Download className="h-5 w-5" />
-              </button>
+              <CollectionDownloadButton tracks={tracks} group={{ kind: "playlist", id: `replay:${card?.id ?? id}`, title: card?.label || "Replay", artworkUrl: artwork }} className="ml-auto w-11 h-11 shrink-0 rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300 flex items-center justify-center" onNotice={setNotice} />
             </div>
 
             {notice && (

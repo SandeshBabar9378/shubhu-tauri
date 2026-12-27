@@ -49,19 +49,9 @@ export function MobilePlaylistView({
     ? getArtworkUrlForRole(playlist.thumbnail, "large") || getDefaultArtworkFallbackUrl()
     : null;
 
-  // Download is a placeholder for now: save the playlist, then show the note.
-  const handleDownloadFeature = async (): Promise<string> => {
-    if (!isSaved) onToggleSave();
-    return isSaved
-      ? "Download feature coming soon"
-      : "Saved to library · Download feature coming soon";
-  };
   const menuItems: MobileCollectionMenuItem[] = [
     { label: isSaved ? "Remove from library" : "Save playlist", onClick: onToggleSave },
   ];
-  if (tracks.length > 0) {
-    menuItems.push({ label: "Download", onClick: handleDownloadFeature });
-  }
   if (playlist?.isOwner && !isTestPlaylist) {
     menuItems.push({ label: "Share playlist", onClick: onShare });
   }
@@ -93,6 +83,7 @@ export function MobilePlaylistView({
         inactiveLabel: "Save to library",
         onClick: onToggleSave,
       }}
+      downloadGroup={playlist ? { kind: "playlist", id: `playlist:${playlist.id}`, title: playlist.title, artworkUrl: playlist.thumbnail, author: playlist.author } : undefined}
       resetKey={playlist?.id}
     />
   );

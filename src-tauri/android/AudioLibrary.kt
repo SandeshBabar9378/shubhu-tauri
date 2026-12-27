@@ -10,6 +10,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.media.MediaScannerConnection
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.media.MediaCodec
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -836,7 +842,125 @@ object ShubhuPublicDownloads {
     return publishAudio(ctx, title, source, mimeType, "Downloads/$safeTitle")
   }
 
-  fun publishAudio(
+  /** Inspect the actual container and codec; the provider's MIME may be wrong. */
+  private fun audioMime(file: File): String {
+    val header = ByteArray(12)
+    file.inputStream().use { if (it.read(header) < 12) throw IOException("Audio file is truncated") }
+    val extractor = MediaExtractor()
+    val codec = try {
+      extractor.setDataSource(file.absolutePath)
+      val codecs = (0 until extractor.trackCount).map { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty() }
+      if (codecs.any { it.startsWith("video/") }) throw IOException("Audio-only download expected")
+      codecs.firstOrNull { it.startsWith("audio/") } ?: throw IOException("No audio track found")
+    } finally { extractor.release() }
+    fun ascii(offset: Int, count: Int) = String(header, offset, count, Charsets.US_ASCII)
+    return when {
+      header.take(4).map { it.toInt() and 255 } == listOf(0x1a, 0x45, 0xdf, 0xa3) -> {
+        if (codec != "audio/opus" && codec != "audio/vorbis") throw IOException("Unsupported WebM codec: $codec")
+        "audio/webm"
+      }
+      ascii(4, 4) == "ftyp" -> "audio/mp4"
+      ascii(0, 4) == "OggS" -> "audio/ogg"
+      ascii(0, 4) == "fLaC" -> "audio/flac"
+      ascii(0, 4) == "RIFF" && ascii(8, 4) == "WAVE" -> "audio/wav"
+      codec == "audio/mpeg" -> "audio/mpeg"
+      codec == "audio/mp4a-latm" && (header[0].toInt() and 255) == 255 -> "audio/aac"
+      else -> throw IOException("Unsupported audio container ($codec)")
+    }
+  }
+
+  /** Q+ platform Ogg muxer copies compressed Opus packets, no decode/re-encode. */
+  private fun remuxOpus(source: File, dest: File) {
+    val extractor = MediaExtractor()
+    var muxer: MediaMuxer? = null
+    try {
+      extractor.setDataSource(source.absolutePath)
+      val index = (0 until extractor.trackCount).firstOrNull {
+        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == "audio/opus"
+      } ?: throw IOException("WebM does not contain Opus; cannot losslessly remux")
+      extractor.selectTrack(index)
+      val writer = MediaMuxer(dest.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG)
+      muxer = writer
+      val track = writer.addTrack(extractor.getTrackFormat(index))
+      writer.start()
+      val buffer = ByteBuffer.allocateDirect(1024 * 1024)
+      val info = MediaCodec.BufferInfo()
+      var samples = 0
+      while (true) {
+        buffer.clear()
+        val size = extractor.readSampleData(buffer, 0)
+        if (size < 0) break
+        if (size > buffer.capacity()) throw IOException("Opus packet exceeds buffer")
+        info.set(0, size, extractor.sampleTime.coerceAtLeast(0L), 0)
+        writer.writeSampleData(track, buffer, info)
+        samples++
+        extractor.advance()
+      }
+      if (samples == 0) throw IOException("No Opus packets found")
+      writer.stop()
+    } finally {
+      runCatching { muxer?.release() }
+      extractor.release()
+    }
+    if (audioMime(dest) != "audio/ogg") throw IOException("Ogg remux validation failed")
+  }
+
+  private fun digest(input: java.io.InputStream): String = input.use {
+    val md = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+      val n = it.read(buffer)
+      if (n < 0) break
+      md.update(buffer, 0, n)
+    }
+    md.digest().joinToString("") { b -> "%02x".format(b.toInt() and 255) }
+  }
+
+  @Synchronized
+  fun publishAudio(ctx: Context, title: String, source: File, rawMimeType: String?, relativeFolder: String): JSONObject {
+    if (!source.exists() || source.length() < 1L) return errorJson("missing_source", "The downloaded audio file is not available.")
+    var temporary: File? = null
+    return try {
+      val mime = audioMime(source)
+      if (rawMimeType?.substringBefore(';')?.trim()?.lowercase() != mime) Log.i(TAG, "using detected audio format $mime")
+      val folder = buildRelativePath(relativeFolder)
+      // Track source bytes across container conversion, and reuse the prior verified
+      // publication even if a new Ogg mux produces different container headers.
+      val key = "v2:$folder:${digest(source.inputStream())}"
+      val prefs = ctx.getSharedPreferences("shubhu_public_copies", Context.MODE_PRIVATE)
+      val previous = prefs.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+      if (previous != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val uri = Uri.parse(previous.optString("uri"))
+        val stored = verifyStored(ctx.contentResolver, uri)
+        if (stored != null && stored.optLong("size") == previous.optLong("bytes") &&
+            stored.optString("relativePath") == folder && stored.optString("displayName") == previous.optString("displayName") &&
+            stored.optString("mimeType") == previous.optString("mimeType") &&
+            runCatching { ctx.contentResolver.openInputStream(uri)?.let { digest(it) } == previous.optString("sha256") }.getOrDefault(false)) {
+          return previous.put("existing", true).put("sourceBytes", source.length())
+        }
+      }
+      var payload = source
+      var outputMime = mime
+      if (mime == "audio/webm" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val temp = File.createTempFile("shubhu-opus-", ".ogg", ctx.cacheDir)
+        temporary = temp
+        remuxOpus(source, temp)
+        payload = temp
+        outputMime = "audio/ogg"
+      }
+      val result = publishPrepared(ctx, title, payload, outputMime, relativeFolder)
+      if (result.optBoolean("ok")) {
+        result.put("sourceBytes", source.length()).put("sha256", digest(payload.inputStream()))
+        prefs.edit().putString(key, result.toString()).commit()
+      }
+      result
+    } catch (t: Throwable) {
+      Log.w(TAG, "audio preparation failed: ${t.message}")
+      errorJson("format_failed", t.message ?: "Could not prepare compatible audio")
+    } finally { temporary?.delete() }
+  }
+
+  private fun publishPrepared(
     ctx: Context,
     title: String,
     source: File,
@@ -849,8 +973,8 @@ object ShubhuPublicDownloads {
     val app = ctx.applicationContext
     val cleanTitle = title.trim().ifEmpty { source.nameWithoutExtension.ifBlank { "Song" } }
     val safeName = ShubhuPublicStorage.sanitizeFolderName(cleanTitle, "Song")
-    val mime = normalizeMime(rawMimeType)
-    val ext = ShubhuPublicStorage.extensionForAudioMimeType(mime).ifEmpty { "m4a" }
+    val mime = rawMimeType ?: return errorJson("format_failed", "Missing audio format")
+    val ext = ShubhuPublicStorage.extensionForAudioMimeType(mime).ifEmpty { return errorJson("format_failed", "Unsupported audio format") }
     val folder = buildRelativePath(relativeFolder)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
       return publishLegacy(ctx, cleanTitle, safeName, mime, ext, folder, source)
@@ -867,13 +991,20 @@ object ShubhuPublicDownloads {
       while (true) {
         val existing = findExisting(resolver, collection, folder, displayName)
         if (existing == null) break
-        if (existing.optLong("size", -1L) == bytes) {
-          val existingUri = ContentUris.withAppendedId(collection, existing.optLong("id"))
+        val existingUri = ContentUris.withAppendedId(collection, existing.optLong("id"))
+        val sameBytes = existing.optLong("size", -1L) == bytes && runCatching {
+          resolver.openInputStream(existingUri)?.let { digest(it) } == digest(source.inputStream())
+        }.getOrDefault(false)
+        val stored = if (sameBytes) verifyStored(resolver, existingUri) else null
+        if (stored != null && stored.optString("relativePath") == folder &&
+            stored.optString("displayName") == displayName && stored.optString("mimeType") == mime &&
+            stored.optLong("size", -1L) == bytes) {
           val publicPath = "Internal storage/$folder$displayName"
           Log.i(TAG, "public audio already exists path=$publicPath bytes=$bytes")
           return JSONObject()
             .put("ok", true)
             .put("existing", true)
+            .put("verified", true)
             .put("uri", existingUri.toString())
             .put("relativePath", folder)
             .put("displayName", displayName)
@@ -913,7 +1044,8 @@ object ShubhuPublicDownloads {
       // Verify the stored entry: the real MediaStore row, its size and its
       // actual location. Never report success from the request values alone.
       val stored = verifyStored(resolver, uri)
-      if (stored == null || stored.optLong("size", -1L) != bytes) {
+      if (stored == null || stored.optLong("size", -1L) != bytes ||
+          stored.optString("relativePath") != folder || stored.optString("mimeType") != mime) {
         runCatching { resolver.delete(uri, null, null) }
         Log.w(TAG, "public audio verify failed uri=$uri expected=$bytes got=${stored?.optLong("size", -1L)}")
         return errorJson("verify_failed", "The public copy could not be verified in Music/Shubhu/Downloads.")
@@ -968,7 +1100,7 @@ object ShubhuPublicDownloads {
       var suffix = 2
       var dest = File(dir, displayName)
       while (dest.exists()) {
-        if (dest.length() == bytes) {
+        if (dest.length() == bytes && digest(dest.inputStream()) == digest(source.inputStream())) {
           return JSONObject()
             .put("ok", true)
             .put("existing", true)
@@ -1021,14 +1153,18 @@ object ShubhuPublicDownloads {
         MediaStore.Audio.Media.SIZE,
         MediaStore.Audio.Media.DISPLAY_NAME,
         MediaStore.Audio.Media.RELATIVE_PATH,
+        MediaStore.Audio.Media.IS_PENDING,
+        MediaStore.Audio.Media.MIME_TYPE,
       )
       resolver.query(uri, projection, null, null, null)?.use { c ->
-        if (!c.moveToFirst()) return null
+        if (!c.moveToFirst() || c.getInt(4) != 0) return null
+        if (resolver.openInputStream(uri)?.use { it.read() >= 0 } != true) return null
         JSONObject()
           .put("id", c.getLong(0))
           .put("size", if (c.isNull(1)) -1L else c.getLong(1))
           .put("displayName", c.getString(2) ?: "")
           .put("relativePath", c.getString(3) ?: "")
+          .put("mimeType", c.getString(5) ?: "")
       }
     } catch (_: Throwable) {
       null
@@ -1064,11 +1200,6 @@ object ShubhuPublicDownloads {
       else -> cat
     }
     return publishAudio(ctx, title, file, mimeType, relativeFolder)
-  }
-
-  private fun normalizeMime(raw: String?): String {
-    val cleaned = raw?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-    return if (cleaned.startsWith("audio/") || cleaned == "application/ogg") cleaned else "audio/mp4"
   }
 
   private fun buildRelativePath(relativeFolder: String): String {

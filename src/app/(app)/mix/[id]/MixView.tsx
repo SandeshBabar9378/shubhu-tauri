@@ -160,15 +160,6 @@ export function MixView({ id }: { id: string }) {
     return savedMixPlaylistId ? handleRemoveFromLibrary() : handleAddToLibrary();
   }, [handleAddToLibrary, handleRemoveFromLibrary, savedMixPlaylistId]);
 
-  // Download is a placeholder for now: save the mix to the library and show a note.
-  const handleDownloadFeature = useCallback(async (): Promise<string> => {
-    if (!savedMixPlaylistId) {
-      if (tracks.length === 0) return "This mix has no songs";
-      await ensureMixPlaylist();
-    }
-    return "Download feature coming soon";
-  }, [ensureMixPlaylist, savedMixPlaylistId, tracks.length]);
-
   const loadFolders = useCallback(async () => {
     if (!userId) {
       setFolders([]);
@@ -286,10 +277,7 @@ export function MixView({ id }: { id: string }) {
           : "Add to library",
       onClick: handleToggleLibrary,
     },
-    {
-      label: "Download",
-      onClick: handleDownloadFeature,
-    },
+
     {
       label: "Add to folder",
       onClick: openFolderPicker,
@@ -304,6 +292,7 @@ export function MixView({ id }: { id: string }) {
           artwork={artwork}
           metaLabel="Mix"
           tracks={tracks}
+          downloadGroup={{ kind: "playlist", id: `mix:${id}`, title: mix?.title || "Mix" }}
           loading={loading}
           loadingText="Loading mix…"
           error={mix ? null : "This mix could not be loaded right now."}

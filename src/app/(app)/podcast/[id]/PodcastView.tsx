@@ -1,4 +1,5 @@
 "use client";
+import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, Podcast, Play, Check, Plus, Download } from "lucide-react";
@@ -42,7 +43,7 @@ function toTrack(episode: PodcastEpisode, show: { id: string; title: string; aut
 
 export function PodcastView({ id }: { id: string }) {
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
-  const { playTrack, downloadTracks, offlineIds, savedPodcasts, toggleSavedPodcast, podcastHistory } = usePlayer();
+  const { playTrack, offlineIds, savedPodcasts, toggleSavedPodcast, podcastHistory } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
@@ -96,29 +97,7 @@ export function PodcastView({ id }: { id: string }) {
     : [];
   const downloadedCount = tracks.filter((track) => offlineIds.has(track.id)).length;
 
-  const handleDownloadPodcast = async () => {
-    if (!podcast || tracks.length === 0) return;
-    const result = await downloadTracks(tracks, {
-      kind: "podcast",
-      id: `podcast:${id}`,
-      title: podcast.title,
-      index: 0,
-      total: tracks.length,
-      artworkUrl: podcast.thumbnail || undefined,
-      author: podcast.author || undefined,
-    });
-    if (result.unavailable.length === tracks.length) {
-      setDownloadNotice("No episodes in this podcast have a legal download source.");
-    } else if (result.added.length > 0) {
-      setDownloadNotice(`Downloading ${result.added.length} of ${tracks.length} episodes…`);
-    } else {
-      setDownloadNotice(
-        result.duplicates.length > 0
-          ? "Those episodes are already downloaded or queued."
-          : "Nothing to download here.",
-      );
-    }
-  };
+
 
   const podcastArtwork =
     getArtworkUrlForRole(podcast?.thumbnail || "", "large") || getDefaultArtworkFallbackUrl();
@@ -155,15 +134,6 @@ export function PodcastView({ id }: { id: string }) {
         return isPodcastSaved ? "Unfollowed podcast" : "Following podcast";
       },
     },
-    {
-      label: "Download",
-      onClick: () => {
-        if (!isPodcastSaved) togglePodcastInLibrary();
-        return isPodcastSaved
-          ? "Download feature coming soon"
-          : "Following · Download feature coming soon";
-      },
-    },
   ];
 
   const totalMinutes = Math.round(tracks.reduce((sum, track) => sum + (track.duration || 0), 0) / 60);
@@ -179,6 +149,7 @@ export function PodcastView({ id }: { id: string }) {
           metaLabel="Podcast"
           countLabel="Episode"
           tracks={tracks}
+            downloadGroup={{ kind: "podcast", id: `podcast:${id}`, title: podcast?.title || "Podcast", artworkUrl: podcastArtwork }}
           loading={loading}
           loadingText="Loading podcast…"
           error={error && !podcast ? error : null}
@@ -314,15 +285,7 @@ export function PodcastView({ id }: { id: string }) {
                 {isPodcastSaved ? <Check className="w-[18px] h-[18px]" /> : <Plus className="w-[18px] h-[18px]" />}
               </button>
               {tracks.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void handleDownloadPodcast()}
-                  className="ml-auto w-11 h-11 shrink-0 rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300 flex items-center justify-center hover:border-emerald-400/50 hover:bg-emerald-500/10 hover:text-emerald-300 active:scale-95 active:bg-emerald-500/20 transition-all cursor-pointer"
-                  title="Download episodes"
-                  aria-label="Download episodes"
-                >
-                  <Download className="w-5 h-5" />
-                </button>
+                <CollectionDownloadButton tracks={tracks} group={{ kind: "podcast", id: `podcast:${id}`, title: podcast?.title || "Podcast", artworkUrl: podcastArtwork }} className="ml-auto w-11 h-11 shrink-0 rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300 flex items-center justify-center" onNotice={setDownloadNotice} />
               )}
             </div>
             {downloadNotice && <p className="text-xs text-emerald-300">{downloadNotice}</p>}

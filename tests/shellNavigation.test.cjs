@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 
 const {
   DEFAULT_SHELL_VIEW,
+  routeContext, enterRoute, leaveRoute,
   getBackLabel,
   getBackTarget,
   parseShellNav,
@@ -76,11 +77,39 @@ test("stored navigation state is restored and invalid data is ignored", () => {
   assert.deepEqual(parseShellNav("not json"), { currentView: DEFAULT_SHELL_VIEW, stack: [] });
   assert.deepEqual(parseShellNav(JSON.stringify({ currentView: 7, stack: [null, "home"] })), {
     currentView: DEFAULT_SHELL_VIEW,
-    stack: ["home"],
+    stack: [],
   });
 });
 
 test("labels cover local playlists and unknown views", () => {
   assert.equal(viewLabel("playlist:123"), "Playlist");
   assert.equal(viewLabel("unexpected"), "Home");
+});
+
+ test("switching top-level destinations discards chronological tab history", () => {
+  let nav = { currentView: "home", stack: [] };
+  for (const view of ["library", "settings", "search"]) nav = pushView(nav, view);
+  assert.deepEqual(nav, { currentView: "search", stack: ["home"] });
+  assert.deepEqual(popView(nav), { currentView: "home", stack: [] });
+});
+test("nested route context returns through artist, album, playlist then shell", () => {
+  let nav = routeContext(null, "/");
+  for (const href of ["/artist/a", "/album/b", "/playlist/c"]) nav = enterRoute(nav, href);
+  assert.deepEqual(nav.paths, ["/", "/artist/a", "/album/b", "/playlist/c"]);
+  nav = leaveRoute(nav); assert.equal(nav.paths.at(-1), "/album/b");
+  nav = leaveRoute(nav); assert.equal(nav.paths.at(-1), "/artist/a");
+  nav = leaveRoute(nav); assert.equal(nav.paths.at(-1), "/");
+});
+test("main routes reset context, direct routes and reload are safe", () => {
+  let nav = routeContext(null, "/playlist/direct");
+  assert.deepEqual(leaveRoute(nav).paths, ["/"]);
+  nav = enterRoute(nav, "/settings");
+  assert.deepEqual(nav.paths, ["/", "/settings"]);
+  nav = enterRoute(nav, "/"); nav = enterRoute(nav, "/album/next");
+  assert.deepEqual(routeContext(JSON.stringify(nav), "/album/next"), nav);
+  assert.deepEqual(routeContext(JSON.stringify(nav), "/artist/other").paths, ["/", "/artist/other"]);
+});
+
+test("upgraded session with old main-tab history restores only the current context", () => {
+  assert.deepEqual(parseShellNav(JSON.stringify({ currentView: "playlist:x", stack: ["home", "library", "settings", "search", "liked"] })), { currentView: "playlist:x", stack: ["home", "search", "liked"] });
 });

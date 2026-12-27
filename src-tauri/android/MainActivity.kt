@@ -151,6 +151,15 @@ class MainActivity : TauriActivity() {
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
+    onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        val view = shubhuWebView
+        if (view == null) { moveTaskToBack(true); return }
+        view.evaluateJavascript("(typeof window.__shubhuBack === 'function' && window.__shubhuBack())") { handled ->
+          if (handled != "true" && !isFinishing && !isDestroyed) moveTaskToBack(true)
+        }
+      }
+    })
 
     // Android WebViews older than Chromium 140 report env(safe-area-inset-*)
     // as 0 even in edge-to-edge mode, so the web UI slid under the status bar
@@ -1287,6 +1296,36 @@ class ShubhuNativeBridge(private val activity: Activity) {
 
   private class PublishJob(val file: File, val title: String, val mimeType: String?)
   private val publishJobs = ConcurrentHashMap<String, PublishJob>()
+  // Publishing can remux or hash a large file. Keep the WebView responsive by
+  // finishing on a bounded native worker, then return the verified receipt.
+  private val publishPool = Executors.newFixedThreadPool(2)
+  private val publishResults = ConcurrentHashMap<String, String>()
+  private fun startPublishFinish(jobId: String?, operation: () -> String): String {
+    val id = safeJobId(jobId)
+    if (id.isEmpty() || id.length > 120) return fail("Invalid publish job id")
+    if (publishResults.putIfAbsent(id, "pending") == null) {
+      publishPool.execute {
+        publishResults[id] = try { operation() } catch (t: Throwable) { fail(t.message ?: "Publishing failed") }
+      }
+    }
+    return JSONObject().put("ok", true).toString()
+  }
+
+  @JavascriptInterface
+  fun finishPublicPublishAsync(jobId: String?): String = startPublishFinish(jobId) { finishPublicPublish(jobId) }
+
+  @JavascriptInterface
+  fun finishDownloadAsync(jobId: String?): String = startPublishFinish(jobId) { finishDownload(jobId) }
+
+  @JavascriptInterface
+  fun getPublicPublishResult(jobId: String?): String {
+    val id = safeJobId(jobId)
+    val result = publishResults[id] ?: return fail("Unknown publish result")
+    if (result == "pending") return JSONObject().put("ok", true).put("status", "publishing").toString()
+    publishResults.remove(id, result)
+    return JSONObject().put("ok", true).put("status", "done").put("result", JSONObject(result)).toString()
+  }
+
 
   private fun ok(state: JSONObject): String =
     JSONObject().put("ok", true).put("state", state).toString()
@@ -1566,7 +1605,10 @@ class ShubhuNativeBridge(private val activity: Activity) {
       val id = safeJobId(jobId)
       if (id.isEmpty() || id.length > 120) {
         fail("Invalid publish job id")
+      } else if (publishResults[id] == "pending") {
+        fail("Public publishing is already running")
       } else {
+        publishResults.remove(id)
         publishJobs.remove(id)?.file?.let { runCatching { it.delete() } }
         val dir = File(appContext.cacheDir, "public-publish").apply { mkdirs() }
         val file = File(dir, "$id.part")
@@ -1944,13 +1986,27 @@ class ShubhuNativeBridge(private val activity: Activity) {
               if ((code == 403 || code == 404 || code == 410) && renews < 2) {
                 renews++
                 Log.i(NATIVE_TAG, "download re-resolve after HTTP $code job=$safeId offset=$offset")
-                pick = YtResolver.resolve(videoId, quality, fresh = true)
+                val fresh = YtResolver.resolve(videoId, quality, fresh = true)
+                if (offset > 0L && (fresh.itag != pick.itag || fresh.mimeType != pick.mimeType)) {
+                  failure = "Audio format changed during download; retry the complete file."
+                  break
+                }
+                pick = fresh
+                state.mimeType = fresh.mimeType
                 continue
               }
               failure = "The audio source refused the download (HTTP $code)."
               break
             }
             val straight = code == 200
+            if (offset > 0L && straight) {
+              failure = "Audio source ignored the resume range; retry the complete file."
+              break
+            }
+            if (code == 206 && c.getHeaderField("Content-Range")?.startsWith("bytes $offset-") != true) {
+              failure = "Audio source returned an unexpected byte range."
+              break
+            }
             if (!straight && total <= 0L) {
               total = YtResolver.totalFromContentRange(c.getHeaderField("Content-Range"))
               if (total > 0L) state.total = total

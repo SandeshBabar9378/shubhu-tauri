@@ -30,6 +30,7 @@ import {
 } from "@/lib/artwork";
 import { MobileSongActionSheet } from "@/components/mobile/MobileSongActionSheet";
 import { AddToPlaylistModal } from "@/components/AddToPlaylistModal";
+import { DownloadIndicator } from "@/components/DownloadIndicator";
 import { SwipeableRow } from "@/components/SwipeableRow";
 import "./MobileArtistView.css";
 
@@ -299,6 +300,7 @@ function MobileTrackRow({
           </span>
         </span>
       </button>
+      <DownloadIndicator track={toTrack(item)} />
       <button
         type="button"
         className="shubhu-map-row-more"

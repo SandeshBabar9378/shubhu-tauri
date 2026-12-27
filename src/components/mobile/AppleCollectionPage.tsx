@@ -1,4 +1,6 @@
 "use client";
+import type { DownloadGroupInfo } from "@/lib/downloadManager";
+import { CollectionDownloadButton, DownloadIndicator } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -35,6 +37,7 @@ interface AppleCollectionPageProps {
   plusActive?: boolean;
   plusLabel?: string;
   onDownload?: () => void;
+  downloadGroup?: DownloadGroupInfo;
   notice?: string | null;
 }
 
@@ -61,6 +64,7 @@ export function AppleCollectionPage({
   plusActive = false,
   plusLabel,
   onDownload,
+  downloadGroup,
   notice,
 }: AppleCollectionPageProps) {
   const { playTrack, playShuffledQueue, playNext, setAppQueue, queue, currentTrack } =
@@ -232,7 +236,7 @@ export function AppleCollectionPage({
           >
             <AnimatedShuffle active={false} className="" />
           </button>
-          {onDownload && (
+          {downloadGroup ? <CollectionDownloadButton tracks={tracks} group={downloadGroup} className="shubhu-acp-secondary shubhu-acp-download" /> : onDownload && (
             <button
               className="shubhu-acp-secondary shubhu-acp-download"
               onClick={onDownload}

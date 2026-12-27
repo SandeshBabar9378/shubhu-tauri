@@ -133,8 +133,7 @@ function ActionSheetDialog({
 
   const handleDownload = () => {
     if (download.busy) {
-      download.cancel();
-      showSettingSaved("Download cancelled");
+      if (download.cancel()) showSettingSaved("Download cancelled");
       return;
     }
     void download.toggle().then((message) => {
@@ -210,13 +209,7 @@ function ActionSheetDialog({
     finish("Not interested — fewer songs like this");
   };
 
-  const downloadLabel = download.offline
-    ? "Remove"
-    : download.busy
-      ? download.status === "queued"
-        ? "Queued"
-        : `${Math.round((download.progress ?? 0) * 100)}%`
-      : "Download";
+  const downloadLabel = download.status === "publishing" ? "Preparing" : download.busy ? download.label : download.publicIncomplete ? "Retry public copy" : download.offline ? "Remove download" : "Download";
 
   return createPortal(
     <div className="shubhu-sheet2-layer" role="presentation">
@@ -293,7 +286,7 @@ function ActionSheetDialog({
             </button>
             <button type="button" className="shubhu-sheet2-action" onClick={handleDownload}>
               <span className="shubhu-sheet2-actionIcon">
-                {download.offline ? <Trash2 aria-hidden="true" /> : <Download aria-hidden="true" />}
+                {download.offline && !download.publicIncomplete ? <Trash2 aria-hidden="true" /> : <Download aria-hidden="true" />}
               </span>
               <span className="shubhu-sheet2-actionLabel">{downloadLabel}</span>
             </button>

@@ -18,6 +18,9 @@ export const DETAIL_FROM_SHELL_KEY = "shubhu_detail_from_shell_v1";
 export const DEFAULT_SHELL_VIEW = "home";
 
 const MAX_STACK = 24;
+export const MAIN_SHELL_VIEWS = new Set(["home", "search", "library", "radio", "podcasts", "settings"]);
+export function isMainShellView(view: string): boolean { return MAIN_SHELL_VIEWS.has(view); }
+
 
 export interface ShellNavState {
   currentView: string;
@@ -56,6 +59,11 @@ export function viewLabel(view: string): string {
 
 /** Remember the screen we are leaving, then enter `nextView`. */
 export function pushView(state: ShellNavState, nextView: string): ShellNavState {
+  if (isMainShellView(nextView)) {
+    const stack = nextView === DEFAULT_SHELL_VIEW ? [] : [DEFAULT_SHELL_VIEW];
+    if (nextView === state.currentView && state.stack.join() === stack.join()) return state;
+    return { currentView: nextView, stack };
+  }
   if (nextView === state.currentView) return state;
   return {
     currentView: nextView,
@@ -95,8 +103,31 @@ export function parseShellNav(raw: string | null): ShellNavState {
           .filter((view): view is string => typeof view === "string" && view.length > 0)
           .slice(-MAX_STACK)
       : [];
-    return { currentView, stack };
+    if (isMainShellView(currentView)) return { currentView, stack: currentView === DEFAULT_SHELL_VIEW ? [] : [DEFAULT_SHELL_VIEW] };
+    const lastMain = stack.reduce((last, view, index) => isMainShellView(view) ? index : last, -1);
+    const tail = lastMain < 0 ? stack : stack.slice(lastMain);
+    return { currentView, stack: [DEFAULT_SHELL_VIEW, ...tail.filter(view => view !== DEFAULT_SHELL_VIEW)].slice(-MAX_STACK) };
   } catch {
     return emptyState();
   }
+}
+
+/** Path stack for routed screens, separate from main shell tabs. */
+export interface RouteNavState { paths: string[] }
+export const ROUTE_NAV_KEY = "shubhu_route_context_v2";
+export function routeContext(raw: string | null, current: string): RouteNavState {
+  try {
+    const paths = JSON.parse(raw || "null")?.paths;
+    if (Array.isArray(paths) && paths.length && paths[0] === "/" && paths[paths.length - 1] === current && paths.every(p => typeof p === "string" && p.startsWith("/") && !p.startsWith("//"))) return { paths: paths.slice(-MAX_STACK) };
+  } catch { /* Fresh deep link */ }
+  return { paths: ["/", ...(current !== "/" ? [current] : [])] };
+}
+export function enterRoute(state: RouteNavState, href: string, replace = false): RouteNavState {
+  if (href === "/" || href.split(/[?#]/)[0] === "/settings") return { paths: href === "/" ? ["/"] : ["/", href] };
+  if (state.paths[state.paths.length - 1] === href) return state;
+  const paths = replace && state.paths.length > 1 ? state.paths.slice(0, -1) : state.paths;
+  return { paths: ["/", ...[...paths.filter((p, i) => i > 0 || p !== "/"), href].slice(-(MAX_STACK - 1))] };
+}
+export function leaveRoute(state: RouteNavState): RouteNavState {
+  return { paths: state.paths.length > 1 ? state.paths.slice(0, -1) : ["/"] };
 }

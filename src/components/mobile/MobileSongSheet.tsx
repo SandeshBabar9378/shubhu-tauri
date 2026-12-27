@@ -77,8 +77,7 @@ function SongSheetDialog({
 
   const handleDownload = () => {
     if (download.busy) {
-      download.cancel();
-      finish("Download cancelled");
+      if (download.cancel()) finish("Download cancelled");
       return;
     }
     onClose();
@@ -149,13 +148,7 @@ function SongSheetDialog({
     })();
   };
 
-  const downloadLabel = download.offline
-    ? "Remove download"
-    : download.busy
-      ? download.status === "queued"
-        ? "Download queued"
-        : `Downloading ${Math.round((download.progress ?? 0) * 100)}%`
-      : "Download song";
+  const downloadLabel = download.status === "publishing" ? "Preparing" : download.busy ? download.label : download.publicIncomplete ? "Retry public copy" : download.offline ? "Remove download" : "Download";
 
   return createPortal(
     <div className="shubhu-song-sheet-layer" role="presentation">
@@ -205,7 +198,7 @@ function SongSheetDialog({
 
           <button type="button" className="shubhu-song-sheet-row" onClick={handleDownload}>
             <span>{downloadLabel}</span>
-            {download.offline ? <Trash2 aria-hidden="true" /> : <Download aria-hidden="true" />}
+            {download.offline && !download.publicIncomplete ? <Trash2 aria-hidden="true" /> : <Download aria-hidden="true" />}
           </button>
           <button type="button" className="shubhu-song-sheet-row" onClick={handlePlayNext}>
             <span>Play next</span>

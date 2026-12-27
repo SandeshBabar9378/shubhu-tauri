@@ -14,6 +14,7 @@
  * AudioStorageAdapter in audioStorage.ts.
  */
 
+import { publicPublishOutcome } from "./downloadOutcome";
 import type { Track } from "./types";
 import { getActiveAudioQuality } from "@/lib/audioQuality";
 import type { StreamQuality } from "./ytStream";
@@ -53,6 +54,7 @@ export function resolveTrackDownloadSource(track: Track): DownloadSource | null 
 export type DownloadStatus =
   | "queued"
   | "downloading"
+  | "publishing"
   | "completed"
   | "failed"
   | "cancelled"
@@ -181,7 +183,7 @@ export function countDownloadJobs(jobs: DownloadJob[]): DownloadJobCounts {
     unavailable: 0,
   };
   for (const job of jobs) {
-    if (job.status === "queued" || job.status === "downloading") counts.pending++;
+    if (job.status === "queued" || job.status === "downloading" || job.status === "publishing") counts.pending++;
     else counts[job.status]++;
   }
   return counts;
@@ -216,7 +218,7 @@ const CONCURRENCY = 2;
 const MIN_VALID_AUDIO_BYTES = 1024;
 const HISTORY_LIMIT = 250;
 
-const PENDING_STATUSES: DownloadStatus[] = ["queued", "downloading"];
+const PENDING_STATUSES: DownloadStatus[] = ["queued", "downloading", "publishing"];
 const TERMINAL_STATUSES: DownloadStatus[] = ["completed", "failed", "cancelled", "unavailable"];
 
 interface QueueEntry {
@@ -225,6 +227,7 @@ interface QueueEntry {
   groupIndex?: number;
   groupTotal?: number;
   batchId: string;
+  recover?: boolean;
 }
 
 function recordToMeta(record: StoredAudioRecord): DownloadRecordMeta {
@@ -308,16 +311,13 @@ function classifyError(err: unknown): string {
 }
 
 /** Looks like a real MP3/audio payload (guards against HTML error pages). */
-function looksLikeAudio(bytes: Uint8Array, mimeType: string): boolean {
-  if (bytes.byteLength < MIN_VALID_AUDIO_BYTES) return false;
-  // ID3 tag
+function looksLikeAudio(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 12) return false;
   if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
-  // MPEG audio frame sync (0xFF 0xEx/0xFx)
   if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return true;
-  // Ogg / RIFF / ftyp containers, in case a provider ships those.
-  const head = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
-  if (head === "OggS" || head === "RIFF" || head === "ftyp") return true;
-  return mimeType.startsWith("audio/") && bytes.byteLength > MIN_VALID_AUDIO_BYTES;
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return true;
+  const ascii = (offset: number) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
+  return ["OggS", "fLaC"].includes(ascii(0)) || (ascii(0) === "RIFF" && ascii(8) === "WAVE") || ascii(4) === "ftyp";
 }
 
 /** JavaScript interface added by MainActivity in the Android shell. */
@@ -327,12 +327,16 @@ interface NativeDownloadBridge {
   getDownloadState(jobId: string): string;
   readDownloadChunk(jobId: string, offset: number, length: number): string;
   finishDownload(jobId: string): string;
+  finishDownloadAsync?(jobId: string): string;
+  finishPublicPublishAsync?(jobId: string): string;
+  getPublicPublishResult?(jobId: string): string;
   cancelDownload(jobId: string): string;
   /** Public storage publishing of bytes downloaded by the web layer. */
   beginPublicPublish?(jobId: string, title: string, mimeType: string): string;
   appendPublicPublishChunk?(jobId: string, base64Chunk: string): string;
   finishPublicPublish?(jobId: string): string;
   cancelPublicPublish?(jobId: string): string;
+  getDownloadPermissionStatus?(): string;
 }
 
 interface NativeDownloadState {
@@ -344,29 +348,43 @@ interface NativeDownloadState {
   mimeType?: string;
   data?: string;
   eof?: boolean;
-  public?: { ok?: boolean; publicPath?: string; uri?: string; bytes?: number };
+  public?: NativeDownloadState;
+  verified?: boolean;
+  sourceBytes?: number;
+  result?: NativeDownloadState;
   uri?: string;
   publicPath?: string;
   bytes?: number;
 }
 
-function finishNativeDownload(bridge: NativeDownloadBridge, id: string, received: number): DownloadPublicStorage {
-  try {
-    const result = parseNativeJson(bridge.finishDownload(id));
-    if (result.public?.ok && result.public.uri?.startsWith("content://media/") &&
-        result.public.publicPath && result.public.bytes === received) {
-      return { status: "published", path: result.public.publicPath };
+async function finishPublication(bridge: NativeDownloadBridge, id: string, nativeDownload: boolean): Promise<NativeDownloadState> {
+  const start = nativeDownload ? bridge.finishDownloadAsync : bridge.finishPublicPublishAsync;
+  if (start && bridge.getPublicPublishResult) {
+    const started = parseNativeJson(nativeDownload ? bridge.finishDownloadAsync!(id) : bridge.finishPublicPublishAsync!(id));
+    if (!started.ok) return started;
+    const deadline = Date.now() + 5 * 60 * 1000;
+    while (Date.now() < deadline) {
+      await delay(100);
+      const polled = parseNativeJson(bridge.getPublicPublishResult(id));
+      if (!polled.ok) return polled;
+      if (polled.status === "done") return polled.result ?? { ok: false };
+      if (polled.status !== "publishing") return { ok: false };
     }
-  } catch {
-    // Offline bytes are already durable. A public copy is a separate outcome.
+    return { ok: false, error: "Public publishing timed out" };
   }
-  return { status: "failed" };
+  return parseNativeJson(nativeDownload ? bridge.finishDownload(id) : bridge.finishPublicPublish!(id));
+}
+
+async function finishNativeDownload(bridge: NativeDownloadBridge, id: string, received: number): Promise<DownloadPublicStorage> {
+  try { return publicPublishOutcome((await finishPublication(bridge, id, true)).public, received); }
+  catch { return { status: "failed" }; }
 }
 
 export function downloadCompletionLabel(storage?: DownloadPublicStorage): string {
   if (storage?.status === "published") return "Saved to Music/Shubhu";
   if (storage?.status === "failed") return "Saved in app · public copy failed";
   if (storage?.status === "app-only") return "Saved in app";
+  if (!storage && typeof window !== "undefined" && "ShubhuNative" in window) return "Saved in app · public copy unverified";
   return "Downloaded";
 }
 
@@ -452,7 +470,7 @@ async function publishViaNativeBridge(opts: {
   jobId: string;
   title: string;
   mimeType: string;
-  chunks: Uint8Array[];
+  chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
   received: number;
 }): Promise<DownloadPublicStorage> {
   const { bridge, jobId, title, mimeType, chunks, received } = opts;
@@ -466,20 +484,22 @@ async function publishViaNativeBridge(opts: {
   try {
     const begun = parseNativeJson(bridge.beginPublicPublish(jobId, title, mimeType));
     if (!begun.ok) return { status: "failed" };
-    for (const chunk of chunks) {
-      if (!chunk || chunk.byteLength === 0) continue;
-      const appended = parseNativeJson(bridge.appendPublicPublishChunk(jobId, bytesToBase64(chunk)));
-      if (!appended.ok) {
-        try { bridge.cancelPublicPublish?.(jobId); } catch { /* bridge closed */ }
-        return { status: "failed" };
+    let sent = 0;
+    for await (const chunk of chunks) {
+      if (!chunk || !chunk.byteLength) continue;
+      for (let offset = 0; offset < chunk.byteLength; offset += NATIVE_CHUNK_BYTES) {
+        const part = chunk.subarray(offset, offset + NATIVE_CHUNK_BYTES);
+        const appended = parseNativeJson(bridge.appendPublicPublishChunk(jobId, bytesToBase64(part)));
+        sent += part.byteLength;
+        if (!appended.ok || appended.bytes !== sent) {
+          try { bridge.cancelPublicPublish?.(jobId); } catch {}
+          return { status: "failed" };
+        }
+        await delay(0);
       }
     }
-    const done = parseNativeJson(bridge.finishPublicPublish(jobId));
-    const mediaUri = typeof done.uri === "string" &&
-      (done.uri.startsWith("content://media/") || done.uri.startsWith("file://"));
-    if (done.ok && done.publicPath && done.bytes === received && mediaUri) {
-      return { status: "published", path: done.publicPath };
-    }
+    if (sent !== received) { bridge.cancelPublicPublish?.(jobId); return { status: "failed" }; }
+    return publicPublishOutcome(await finishPublication(bridge, jobId, false), received);
   } catch {
     try { bridge.cancelPublicPublish?.(jobId); } catch { /* bridge closed */ }
   }
@@ -620,6 +640,81 @@ class DownloadManager {
     return this.hydratePromise;
   }
 
+  private needsPublicRecovery(record: DownloadRecordMeta): boolean {
+    return Boolean(getNativeDownloadBridge()?.beginPublicPublish) && record.publicStorage?.status !== "published";
+  }
+
+  private recordTrack(record: DownloadRecordMeta): Track {
+    return { id: record.id, title: record.title || record.id, artist: record.artist || "", album: record.album || "", coverUrl: record.coverUrl || "", duration: record.duration || 0, youtubeId: record.youtubeId, isPodcast: record.isPodcast } as Track;
+  }
+
+  private queueRecovery(track: Track, record: DownloadRecordMeta, batchId: string, group?: DownloadGroupInfo) {
+    const job = this.ensureJob(track, group, batchId);
+    job.batchId = batchId;
+    job.status = "queued";
+    job.publicStorage = record.publicStorage ?? { status: "app-only" };
+    job.loaded = record.size;
+    job.total = record.size;
+    job.error = undefined;
+    job.finishedAt = undefined;
+    this.queue.push({ track, group, batchId, recover: true });
+    const batch = this.batches.get(batchId);
+    if (batch) batch.queued++;
+  }
+
+  private scheduleRecovery() {
+    const bridge = getNativeDownloadBridge();
+    if (!bridge?.beginPublicPublish) return;
+    try {
+      const permission = bridge.getDownloadPermissionStatus?.();
+      if (permission) {
+        const p = JSON.parse(permission);
+        if (p.required && !p.granted) return; // Do not prompt during startup.
+      }
+    } catch { return; }
+    for (const record of this.records.values()) {
+      if (!this.needsPublicRecovery(record) || PENDING_STATUSES.includes(this.jobs.get(record.id)?.status as DownloadStatus)) continue;
+      const track = this.recordTrack(record);
+      this.queueRecovery(track, record, this.createBatch([track]));
+    }
+    this.emit();
+    this.pump();
+  }
+
+  private async runRecovery(entry: QueueEntry, job: DownloadJob) {
+    this.running.add(job.id);
+    this.finalizing.add(job.id);
+    job.status = "publishing";
+    this.emit();
+    try {
+      const record = await audioStorage.get(job.id);
+      const bridge = getNativeDownloadBridge();
+      if (!record || !bridge) throw new Error("Offline audio is unavailable.");
+      async function* chunks() {
+        for (let offset = 0; offset < record!.blob.size; offset += NATIVE_CHUNK_BYTES) {
+          yield new Uint8Array(await record!.blob.slice(offset, offset + NATIVE_CHUNK_BYTES).arrayBuffer());
+          await delay(0);
+        }
+      }
+      const publicStorage = await publishViaNativeBridge({ bridge, jobId: job.id, title: job.title,
+        mimeType: record.mimeType, chunks: chunks(), received: record.size });
+      await updateAudioMetadata(job.id, record.savedAt, { publicStorage });
+      if (this.records.get(job.id)?.savedAt === record.savedAt) {
+        this.records.set(job.id, { ...recordToMeta(record), publicStorage });
+      }
+      job.publicStorage = publicStorage;
+      this.markTerminal(job, publicStorage.status === "published" ? "completed" : "failed", record.size, record.size,
+        publicStorage.status === "published" ? undefined : "Saved offline; public copy failed. Retry publishing.");
+    } catch (err) {
+      this.markTerminal(job, "failed", job.loaded, job.total, classifyError(err));
+    } finally {
+      this.finalizing.delete(job.id);
+      this.running.delete(job.id);
+      this.emit();
+      this.pump();
+    }
+  }
+
   private async readStorage(): Promise<void> {
     if (typeof window !== "undefined") {
       this.online = navigator.onLine !== false;
@@ -635,6 +730,8 @@ class DownloadManager {
     }
     this.hydrated = true;
     this.emit();
+    // Wait until initial UI hydration finishes; process stored blobs in the same bounded queue.
+    setTimeout(() => this.scheduleRecovery(), 1500);
   }
 
   private handleOnline = () => {
@@ -664,7 +761,7 @@ class DownloadManager {
       for (const row of rows) {
         this.records.set(row.id, recordToMeta(row));
         const job = this.jobs.get(row.id);
-        if (job && job.status !== "completed") this.markTerminal(job, "completed", row.size, row.size);
+        if (job && !PENDING_STATUSES.includes(job.status)) job.publicStorage = row.publicStorage;
       }
       for (const [id, job] of this.jobs) {
         if (job.status === "completed" && !present.has(id)) this.jobs.delete(id);
@@ -779,11 +876,7 @@ class DownloadManager {
         quality?: StreamQuality;
       };
       this.tracks.set(track.id, track);
-      if (this.records.has(track.id)) {
-        result.duplicates.push(track.id);
-        batch.duplicates++;
-        return;
-      }
+      const record = this.records.get(track.id);
       const existing = this.jobs.get(track.id);
       if (
         existing &&
@@ -793,13 +886,25 @@ class DownloadManager {
         batch.duplicates++;
         return;
       }
+      if (record) {
+        if (this.needsPublicRecovery(record)) {
+          this.queueRecovery(track, record, batch.id, group);
+          result.added.push(track.id);
+        } else { result.duplicates.push(track.id); batch.duplicates++; }
+        return;
+      }
       if (!resolveTrackDownloadSource(track)) {
         result.unavailable.push(track.id);
         const job = this.ensureJob(track, group, batch.id);
+        // This entry was never queued in this batch. Do not decrement an
+        // unrelated pending job or finish the batch before enqueue is done.
+        job.status = "unavailable";
+        job.loaded = 0;
         job.error = isDownloadTestTrack(track)
           ? "This test track has no downloadable audio file."
           : "This song has no playable audio source to download.";
-        this.markTerminal(job, "unavailable", 0, job.total, job.error);
+        job.finishedAt = Date.now();
+        batch.unavailable++;
         return;
       }
 
@@ -855,7 +960,7 @@ class DownloadManager {
         if (typeof group.index === "number") job.groupIndex = group.index;
         if (typeof group.total === "number") job.groupTotal = group.total;
       }
-      if (batchId && !job.batchId) job.batchId = batchId;
+      if (batchId && job.batchId !== batchId) job.batchId = batchId;
     }
     return job;
   }
@@ -890,9 +995,24 @@ class DownloadManager {
     return true;
   }
 
+  canRetry(id: string): boolean {
+    const job = this.jobs.get(id);
+    if (job && PENDING_STATUSES.includes(job.status)) return false;
+    const record = this.records.get(id);
+    return record ? this.needsPublicRecovery(record) : Boolean(job && resolveTrackDownloadSource(job as Track));
+  }
+
   retry(id: string): boolean {
     const job = this.jobs.get(id);
-    if (!job || PENDING_STATUSES.includes(job.status) || this.records.has(id)) return false;
+    if (job && PENDING_STATUSES.includes(job.status)) return false;
+    const record = this.records.get(id);
+    if (record) {
+      if (!this.needsPublicRecovery(record)) return false;
+      const track = this.recordTrack(record);
+      this.queueRecovery(track, record, this.createBatch([track]));
+      this.emit(); this.pump(); return true;
+    }
+    if (!job) return false;
     if (!resolveTrackDownloadSource(job as Track)) {
       this.markTerminal(
         job,
@@ -1033,13 +1153,15 @@ class DownloadManager {
 
   // ── Worker ───────────────────────────────────────────────────────────────
   private pump() {
-    if (!this.online) return;
     while (this.running.size < CONCURRENCY && this.queue.length > 0) {
-      const entry = this.queue.shift()!;
+      const next = this.queue.findIndex(entry => !this.running.has(entry.track.id) && (this.online || entry.recover));
+      if (next < 0) break;
+      const [entry] = this.queue.splice(next, 1);
       if (this.running.has(entry.track.id)) continue;
       const job = this.jobs.get(entry.track.id);
       if (!job || job.status !== "queued") continue;
-      void this.run(entry, job);
+      if (entry.recover) void this.runRecovery(entry, job);
+      else void this.run(entry, job);
     }
   }
 
@@ -1183,7 +1305,8 @@ class DownloadManager {
       if (job.total > 0 && received < job.total * 0.98) {
         throw new Error("The download was interrupted before the full file arrived.");
       }
-      if (!looksLikeAudio(chunks[0] ?? new Uint8Array(), contentType)) {
+      const header = new Uint8Array(await new Blob(chunks as BlobPart[]).slice(0, 12).arrayBuffer());
+      if (!looksLikeAudio(header)) {
         throw new Error("The downloaded file is not valid audio.");
       }
 
@@ -1192,6 +1315,7 @@ class DownloadManager {
       if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
       if (measuredDuration !== undefined) job.duration = measuredDuration;
       this.finalizing.add(job.id);
+      job.status = "publishing";
       job.total = received;
       job.loaded = received;
       this.emit();
@@ -1207,6 +1331,7 @@ class DownloadManager {
         savedAt,
         size: received,
         mimeType: contentType || source.mimeType,
+        publicStorage: androidBridge ? { status: "app-only" } : undefined,
         sourceId: source.sourceId,
         title: job.title,
         artist: job.artist,
@@ -1225,8 +1350,13 @@ class DownloadManager {
       });
 
       if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+      const durableRecord = await audioStorage.get(job.id);
+      if (durableRecord && durableRecord.savedAt === savedAt) {
+        this.records.set(job.id, recordToMeta(durableRecord));
+        this.emit();
+      }
       const publicStorage = nativeDone && nativeBridge
-        ? finishNativeDownload(nativeBridge, job.id, received)
+        ? await finishNativeDownload(nativeBridge, job.id, received)
         : androidBridge
           ? await publishViaNativeBridge({
               bridge: androidBridge,
@@ -1265,7 +1395,8 @@ class DownloadManager {
         groupTotal,
       };
       this.records.set(job.id, record);
-      this.markTerminal(job, "completed", received, received);
+      this.markTerminal(job, publicStorage && publicStorage.status !== "published" ? "failed" : "completed", received, received,
+        publicStorage && publicStorage.status !== "published" ? "Saved offline; public copy incomplete. Retry publishing." : undefined);
       this.emit();
 
       for (const listener of this.completedListeners) {

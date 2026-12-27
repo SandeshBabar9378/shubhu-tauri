@@ -8,6 +8,7 @@ import { useRouter } from "@/lib/appRouter";
 import { Track } from "@/lib/types";
 import { usePlayer } from "@/context/PlayerContext";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";
+import { DownloadIndicator } from "@/components/DownloadIndicator";
 import { useDownload } from "@/hooks/useDownload";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
@@ -385,6 +386,7 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
             {formatDuration(track.duration)}
           </span>
 
+          {DOWNLOADS_ENABLED && <DownloadIndicator track={track} />}
           {/* Three-dot (MoreVertical) AFTER duration: always visible on mobile, visible on hover desktop */}
           <button
             onClick={(e) => {

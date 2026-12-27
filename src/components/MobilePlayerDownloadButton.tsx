@@ -7,7 +7,7 @@
 // never read from storage during render.
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Download, X } from "lucide-react";
+import { Check, Download, X, LoaderCircle } from "lucide-react";
 import { useDownload } from "@/hooks/useDownload";
 import type { Track } from "@/lib/types";
 
@@ -63,12 +63,14 @@ export function MobilePlayerDownloadButton({
     let nextProgress = 0;
 
     if (track) {
-      if (download.offline) {
-        nextState = "done";
-        nextProgress = 1;
-      } else if (download.busy) {
+      if (download.busy) {
         nextState = "downloading";
         nextProgress = download.progress ?? 0;
+      } else if (download.publicIncomplete) {
+        nextState = "failed";
+      } else if (download.offline) {
+        nextState = "done";
+        nextProgress = 1;
       } else if (download.status !== "cancelled") {
         const failed =
           download.status === "failed" ||
@@ -91,6 +93,7 @@ export function MobilePlayerDownloadButton({
   }, [
     track,
     download.offline,
+    download.publicIncomplete,
     download.busy,
     download.status,
     download.error,
@@ -98,10 +101,10 @@ export function MobilePlayerDownloadButton({
   ]);
 
   const hasNoTrack = !track;
-  const blockedOffline = !online && state !== "done";
-  const disabled = hasNoTrack || blockedOffline;
+  const blockedOffline = !online && state !== "done" && !download.publicIncomplete && !download.busy;
+  const disabled = hasNoTrack || blockedOffline || download.status === "publishing";
 
-  const label = hasNoTrack
+  const label = download.status === "publishing" ? "Preparing public copy" : hasNoTrack
     ? "Download unavailable — no track selected"
     : blockedOffline
       ? "Download unavailable while offline"
@@ -145,7 +148,7 @@ export function MobilePlayerDownloadButton({
     >
       <span key={state} className="shubhu-mp-downloadIcon">
         {state === "downloading" ? (
-          <ProgressRing progress={progress} />
+          download.status === "publishing" || download.progress === undefined ? <LoaderCircle className="animate-spin" /> : <ProgressRing progress={progress} />
         ) : state === "done" ? (
           <Check />
         ) : state === "failed" ? (

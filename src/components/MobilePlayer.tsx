@@ -3036,13 +3036,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
             >
               {download.offline ? <DownloadCloud className="shubhu-mp-menuIcon" /> : <Download className="shubhu-mp-menuIcon" />}
               <span>
-                {download.offline
-                  ? "Remove download"
-                  : download.status === "failed"
-                    ? "Retry download"
-                    : download.inList
-                      ? "Download to this device"
-                      : "Download"}
+                {download.label}
               </span>
             </button>
             {download.busy && (
@@ -3056,8 +3050,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                 <button
                   className="shubhu-mp-downloadAction"
                   onClick={() => {
-                    download.cancel();
-                    showToast("Download cancelled");
+                    if (download.cancel()) showToast("Download cancelled");
                   }}
                 >
                   Cancel

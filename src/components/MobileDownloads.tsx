@@ -32,6 +32,7 @@ import type {
 } from "@/lib/downloadCollections";
 import {
   countDownloadJobs,
+  downloadCompletionLabel,
   type DownloadBatch,
   type DownloadJob,
   type DownloadRecordMeta,
@@ -60,8 +61,9 @@ function formatBytes(bytes: number): string {
 
 function jobLabel(status: string, loaded: number, total: number, error?: string): string {
   if (status === "queued") return "Queued";
+  if (status === "publishing") return "Preparing public copy";
   if (status === "downloading") {
-    return total > 0 ? `Downloading ${Math.round((loaded / total) * 100)}%` : "Downloading…";
+    return total > 0 ? `Downloading ${Math.min(99, Math.round((loaded / total) * 100))}%` : "Downloading…";
   }
   if (status === "failed") return error || "Failed";
   if (status === "cancelled") return "Cancelled";
@@ -171,10 +173,10 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
           job,
           stored,
           order: meta.groupIndex ?? index,
-          label: pendingLabel ?? (stored ? `Downloaded · ${formatBytes(record?.size ?? 0)}` : "Not downloaded"),
+          label: pendingLabel ?? (stored ? `${downloadCompletionLabel(record?.publicStorage)} · ${formatBytes(record?.size ?? 0)}` : "Not downloaded"),
           progress:
             job?.status === "downloading" && job.total > 0
-              ? Math.min(1, job.loaded / job.total)
+              ? Math.min(0.99, job.loaded / job.total)
               : null,
           error: job && (job.status === "failed" || job.status === "cancelled") ? pendingLabel ?? undefined : undefined,
         };
@@ -312,7 +314,7 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
                     style={{
                       width:
                         job.status === "downloading" && job.total > 0
-                          ? `${Math.min(100, (job.loaded / job.total) * 100)}%`
+                          ? `${Math.min(99, (job.loaded / job.total) * 100)}%`
                           : "0%",
                     }}
                   />

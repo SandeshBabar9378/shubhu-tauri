@@ -1262,7 +1262,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const progress: Record<string, number> = {};
       for (const job of snapshot.jobs) {
         if (job.status === "downloading" && job.total > 0) {
-          progress[job.id] = Math.min(1, job.loaded / job.total);
+          progress[job.id] = Math.min(0.99, job.loaded / job.total);
         }
       }
       setDownloadProgress(progress);
@@ -3788,7 +3788,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!downloadsAvailable()) {
       return { ok: false, error: "Downloads are available in the mobile app only." };
     }
-    if (!resolveTrackDownloadSource(track)) {
+    if (!downloadManager.hasCompleted(track.id) && !resolveTrackDownloadSource(track)) {
       return { ok: false, error: "This song has no playable audio source to download." };
     }
     const permission = await ensureDownloadPermission();
@@ -3805,7 +3805,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
-  const retryDownload = (id: string) => downloadManager.retry(id);
+  const retryDownload = (id: string) => {
+    if (!downloadManager.canRetry(id)) return false;
+    void ensureDownloadPermission().then(permission => { if (permission.ok) downloadManager.retry(id); });
+    return true;
+  };
   const cancelDownload = (id: string) => downloadManager.cancel(id);
   const clearFinishedDownloads = () => downloadManager.clearFinished();
   const clearPlaybackError = () => setPlaybackError(null);

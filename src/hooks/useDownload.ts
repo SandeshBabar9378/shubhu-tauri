@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { usePlayer } from "@/context/PlayerContext";
 import { downloadCompletionLabel, type DownloadJob, type DownloadStatus } from "@/lib/downloadManager";
+import { downloadByteProgress } from "@/lib/downloadOutcome";
 import type { Track } from "@/lib/types";
 
 /**
@@ -24,18 +25,19 @@ export function useDownload(track: Track | null) {
   const [localError, setLocalError] = useState<string | null>(null);
 
   const id = track?.id;
-  const offline = id ? offlineIds.has(id) : false;
+  const offline = id ? offlineIds.has(id) || downloadRecords.some(item => item.id === id) : false;
   const inList = id ? downloads.some((item) => item.id === id) : false;
   const job: DownloadJob | undefined = id ? downloadJobs.find((item) => item.id === id) : undefined;
   const publicStorage = job?.publicStorage ?? downloadRecords.find((item) => item.id === id)?.publicStorage;
   const completionLabel = downloadCompletionLabel(publicStorage);
   const status: DownloadStatus | undefined = job?.status ?? (offline ? "completed" : undefined);
-  const busy = status === "queued" || status === "downloading";
+  const busy = status === "queued" || status === "downloading" || status === "publishing";
+  const publicIncomplete = offline && (publicStorage?.status === "failed" || publicStorage?.status === "app-only" || (!publicStorage && typeof window !== "undefined" && "ShubhuNative" in window));
   const streamProgress = job?.status === "downloading" && job.total > 0
-    ? Math.min(1, job.loaded / job.total)
+    ? downloadByteProgress(job.loaded, job.total)
     : undefined;
   const progress = streamProgress ?? (id ? downloadProgress[id] : undefined);
-  const error = (job?.status === "failed" || job?.status === "cancelled")
+  const error = (job?.status === "failed" || job?.status === "cancelled" || job?.status === "unavailable")
     ? job.error ?? null
     : localError;
 
@@ -45,7 +47,11 @@ export function useDownload(track: Track | null) {
     return () => clearTimeout(timer);
   }, [localError]);
 
-  const label = error
+  const label = status === "publishing"
+    ? "Preparing public copy…"
+    : publicIncomplete && !busy
+      ? "Saved offline · retry public copy"
+    : error
     ? error
     : status === "queued"
       ? "Queued…"
@@ -64,6 +70,10 @@ export function useDownload(track: Track | null) {
   /** Returns a short message for toast-style UIs, or null if nothing to say. */
   const toggle = useCallback(async (): Promise<string | null> => {
     if (busy || !track) return null;
+    if (publicIncomplete) {
+      const result = await downloadTrack(track);
+      return result.ok ? "Retrying public copy" : result.error || "Could not retry public copy";
+    }
     if (offline) {
       await removeDownload(track);
       return "Download removed";
@@ -78,7 +88,7 @@ export function useDownload(track: Track | null) {
       return result.error || "Download failed";
     }
     return "Download started";
-  }, [busy, id, offline, removeDownload, downloadTrack, retryDownload, status, track]);
+  }, [busy, id, offline, publicIncomplete, removeDownload, downloadTrack, retryDownload, status, track]);
 
   const cancel = useCallback(() => {
     return id ? cancelDownload(id) : false;
@@ -104,6 +114,7 @@ export function useDownload(track: Track | null) {
     status,
     job,
     completionLabel,
+    publicIncomplete,
     toggle,
     cancel,
     retry,

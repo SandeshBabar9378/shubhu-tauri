@@ -23,7 +23,7 @@ import {
   Settings,
   type LucideIcon,
 } from "lucide-react";
-import { useRouter } from "@/lib/appRouter";
+import { useAppShell } from "@/context/AppShellContext";
 
 // Shubhu native Android bridge type declaration.
 // Exposed as window.ShubhuNative in the Tauri/android shell.
@@ -778,7 +778,7 @@ function OgToggleRow({
 }
 
 export default function SettingsPage() {
-  const router = useRouter();
+  const { detailBack: goBack } = useAppShell();
   const { user, updateUser } = usePlayer();
   const { theme, setTheme } = useTheme();
   const { quality, setQuality } = useImageQuality();
@@ -1177,15 +1177,6 @@ export default function SettingsPage() {
     scrollJumpUntil.current = Date.now() + 900;
     setActiveSection(id);
     target.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  /** Leave Settings even when it was opened directly (no history to pop). */
-  const goBack = () => {
-    if (typeof window !== "undefined" && window.history.length > 1) {
-      router.back();
-      return;
-    }
-    router.push("/");
   };
 
   const currentTheme = THEMES.find((option) => option.id === theme) ?? THEMES[1];

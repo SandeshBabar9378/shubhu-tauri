@@ -81,6 +81,10 @@ export interface StoredAudioRecord {
 export interface DownloadPublicStorage {
   status: "published" | "failed" | "app-only";
   path?: string;
+  uri?: string;
+  bytes?: number;
+  mimeType?: string;
+  sourceBytes?: number;
 }
 
 export interface AudioStorageAdapter {

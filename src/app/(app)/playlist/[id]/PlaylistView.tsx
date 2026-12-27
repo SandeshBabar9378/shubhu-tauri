@@ -1,4 +1,5 @@
 "use client";
+import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useState } from "react";
 import Link from "@/lib/appRouter";
@@ -63,7 +64,6 @@ export function PlaylistView({ id }: { id: string }) {
     toggleSavedPlaylist,
     downloadTestPlaylist,
     hideDownloadTestPlaylist,
-    downloadTracks,
     offlineIds,
   } = usePlayer();
   const { mode } = useDataMode();
@@ -186,31 +186,7 @@ export function PlaylistView({ id }: { id: string }) {
 
   const downloadedCount = tracks.filter((track) => offlineIds.has(track.id)).length;
 
-  const handleDownloadPlaylist = async () => {
-    if (!playlist || tracks.length === 0) return;
-    const result = await downloadTracks(tracks, {
-      kind: "playlist",
-      id: `playlist:${id}`,
-      title: playlist.title,
-      index: 0,
-      total: tracks.length,
-      artworkUrl: playlist.thumbnail || undefined,
-      author: playlist.author || undefined,
-    });
-    if (result.batchId === "mobile-only") {
-      setDownloadNotice("Downloads are available in the mobile app only.");
-    } else if (result.unavailable.length === tracks.length) {
-      setDownloadNotice("No songs in this playlist have a legal download source.");
-    } else if (result.added.length > 0) {
-      setDownloadNotice(`Downloading ${result.added.length} of ${tracks.length} songs…`);
-    } else {
-      setDownloadNotice(
-        result.duplicates.length > 0
-          ? "Those songs are already downloaded or queued."
-          : "Nothing to download here.",
-      );
-    }
-  };
+
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
@@ -431,15 +407,7 @@ export function PlaylistView({ id }: { id: string }) {
                   {isSaved ? <Check className="w-[18px] h-[18px]" /> : <Plus className="w-[18px] h-[18px]" />}
                 </button>
                 {tracks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadPlaylist()}
-                    className="ml-auto w-11 h-11 shrink-0 rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300 flex items-center justify-center hover:border-emerald-400/50 hover:bg-emerald-500/10 hover:text-emerald-300 active:scale-95 active:bg-emerald-500/20 transition-all cursor-pointer"
-                    title="Download Playlist"
-                    aria-label="Download Playlist"
-                  >
-                    <Download className="w-5 h-5" />
-                  </button>
+                  <CollectionDownloadButton tracks={tracks} group={{ kind: "playlist", id: `playlist:${id}`, title: playlist?.title || "Playlist", artworkUrl: playlist?.thumbnail }} className="ml-auto w-11 h-11 shrink-0 rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300 flex items-center justify-center" onNotice={setDownloadNotice} />
                 )}
               </div>
               {downloadNotice && (
