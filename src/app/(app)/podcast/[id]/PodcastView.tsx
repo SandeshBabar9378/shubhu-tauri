@@ -1,4 +1,6 @@
 "use client";
+import { OfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
+import { useConnectivity } from "@/lib/connectivity";
 import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useState } from "react";
@@ -42,6 +44,7 @@ function toTrack(episode: PodcastEpisode, show: { id: string; title: string; aut
 }
 
 export function PodcastView({ id }: { id: string }) {
+  const { isOffline } = useConnectivity();
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
   const { playTrack, offlineIds, savedPodcasts, toggleSavedPodcast, podcastHistory } = usePlayer();
   const { mode } = useDataMode();
@@ -53,6 +56,7 @@ export function PodcastView({ id }: { id: string }) {
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    if (isOffline) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
@@ -83,7 +87,7 @@ export function PodcastView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, isOffline]);
 
   const tracks: Track[] = podcast
     ? podcast.episodes.map((episode) =>
@@ -96,6 +100,8 @@ export function PodcastView({ id }: { id: string }) {
       )
     : [];
   const downloadedCount = tracks.filter((track) => offlineIds.has(track.id)).length;
+  useCollectionManifest({ kind: "podcast", id: `podcast:${id}`, title: podcast?.title ?? "Podcast", artworkUrl: podcast?.thumbnail, author: podcast?.author },
+    tracks, !isOffline && !loading && !error && Boolean(podcast));
 
 
 
@@ -138,6 +144,7 @@ export function PodcastView({ id }: { id: string }) {
 
   const totalMinutes = Math.round(tracks.reduce((sum, track) => sum + (track.duration || 0), 0) / 60);
 
+  if (isOffline) return <OfflineCollection id={`podcast:${id}`} onBack={goDetailBack} />;
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
       {/* Phone: same clean collection layout as playlist pages. */}

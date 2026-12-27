@@ -19,6 +19,8 @@ import { TrackRow } from "@/components/TrackRow";
 import { DownloadStatusList } from "@/components/DownloadStatusList";
 import { MobileCollectionView, type MobileCollectionMenuItem } from "@/components/mobile/MobileCollectionView";
 import { usePlayer } from "@/context/PlayerContext";
+import { OfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
+import { useConnectivity } from "@/lib/connectivity";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useDetailBack } from "@/hooks/useDetailBack";
 import { useImageQuality } from "@/hooks/useImageQuality";
@@ -34,6 +36,7 @@ const BANNER_WASH =
   "linear-gradient(180deg, rgba(0,0,0,0) 22%, rgba(0,0,0,0.18) 46%, rgba(var(--theme-accent-rgb), 0.94) 100%)";
 
 export function ReplayView({ id }: { id: string }) {
+  const { isOffline } = useConnectivity();
   const { goBack, label: backLabel } = useDetailBack();
   const {
     user,
@@ -42,7 +45,6 @@ export function ReplayView({ id }: { id: string }) {
     isShuffle,
     playlists,
     refreshLibrary,
-    downloadTracks,
   } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
@@ -59,6 +61,7 @@ export function ReplayView({ id }: { id: string }) {
   const [justSaved, setJustSaved] = useState(false);
 
   useEffect(() => {
+    if (isOffline) return;
     let cancelled = false;
     if (!kind || !identity) {
       queueMicrotask(() => {
@@ -100,7 +103,7 @@ export function ReplayView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, kind, identity, guest]);
+  }, [id, kind, identity, guest, isOffline]);
 
   const tracks = useMemo<Track[]>(
     () => (card?.tracks ?? []).map(replayTrackToTrack),
@@ -175,30 +178,6 @@ export function ReplayView({ id }: { id: string }) {
     return "Added to library";
   };
 
-  const handleDownload = async () => {
-    if (!card || tracks.length === 0) return;
-    const result = await downloadTracks(tracks, {
-      kind: "playlist",
-      id: `replay:${card.id}`,
-      title: card.label,
-      index: 0,
-      total: tracks.length,
-      artworkUrl: artwork,
-      author: card.range_label,
-      description: card.so_far ? `${card.range_label} · so far` : card.range_label,
-    });
-    if (result.unavailable.length === tracks.length) {
-      setNotice("No songs in this replay have a legal download source.");
-    } else if (result.added.length > 0) {
-      setNotice(`Downloading ${result.added.length} of ${tracks.length} songs…`);
-    } else {
-      setNotice(
-        result.duplicates.length > 0
-          ? "Those songs are already downloaded or queued."
-          : "Nothing to download here.",
-      );
-    }
-  };
 
   const mobileMenuItems: MobileCollectionMenuItem[] = [
     {
@@ -217,12 +196,11 @@ export function ReplayView({ id }: { id: string }) {
       label: savedReplayPlaylist ? "Remove from library" : adding ? "Adding…" : "Add to library",
       onClick: handleToggleLibrary,
     },
-    {
-      label: "Download",
-      onClick: handleDownload,
-    },
   ];
 
+  useCollectionManifest({ kind: "playlist", id: `replay:${id}`, title: card?.label ?? "Replay", author: card?.range_label, artworkUrl: artwork },
+    tracks, !isOffline && !loading && card?.id === id);
+  if (isOffline) return <OfflineCollection id={`replay:${id}`} onBack={goBack} />;
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
       {/* Phone: same collection look as playlist/album pages. */}

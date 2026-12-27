@@ -6,7 +6,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronLeft,
-  Download,
   MoreVertical,
   Play,
   Plus,
@@ -36,7 +35,6 @@ interface AppleCollectionPageProps {
   onPlus?: () => void | string | Promise<void | string>;
   plusActive?: boolean;
   plusLabel?: string;
-  onDownload?: () => void;
   downloadGroup?: DownloadGroupInfo;
   notice?: string | null;
 }
@@ -63,7 +61,6 @@ export function AppleCollectionPage({
   onPlus,
   plusActive = false,
   plusLabel,
-  onDownload,
   downloadGroup,
   notice,
 }: AppleCollectionPageProps) {
@@ -236,15 +233,7 @@ export function AppleCollectionPage({
           >
             <AnimatedShuffle active={false} className="" />
           </button>
-          {downloadGroup ? <CollectionDownloadButton tracks={tracks} group={downloadGroup} className="shubhu-acp-secondary shubhu-acp-download" /> : onDownload && (
-            <button
-              className="shubhu-acp-secondary shubhu-acp-download"
-              onClick={onDownload}
-              aria-label="Download"
-            >
-              <Download />
-            </button>
-          )}
+          {downloadGroup && <CollectionDownloadButton tracks={tracks} group={downloadGroup} className="shubhu-acp-secondary shubhu-acp-download" />}
         </div>
 
         {notice && <p className="shubhu-acp-notice">{notice}</p>}

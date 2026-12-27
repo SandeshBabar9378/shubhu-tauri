@@ -1,10 +1,12 @@
 "use client";
+import { OfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
+import { useConnectivity } from "@/lib/connectivity";
 import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useState } from "react";
 import Link from "@/lib/appRouter";
 import { useRouter } from "@/lib/appRouter";
-import { ArrowLeft, Download, ListMusic, Play, Plus, Check, MoreVertical, X, Mic2, Share2 } from "lucide-react";
+import { ArrowLeft, ListMusic, Play, Plus, Check, MoreVertical, X, Mic2, Share2 } from "lucide-react";
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
@@ -53,6 +55,8 @@ function toTrack(item: PlaylistTrack): Track {
 }
 
 export function PlaylistView({ id }: { id: string }) {
+  const { isOffline } = useConnectivity();
+  const collectionId = `playlist:${id}`;
   const router = useRouter();
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
   const {
@@ -79,6 +83,7 @@ export function PlaylistView({ id }: { id: string }) {
   const isTestPlaylist = isDownloadTestPlaylistId(id);
 
   useEffect(() => {
+    if (isOffline) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
@@ -143,7 +148,7 @@ export function PlaylistView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, isTestPlaylist, downloadTestPlaylist, user?.id]);
+  }, [id, isTestPlaylist, downloadTestPlaylist, user?.id, isOffline]);
 
   // Test fixtures keep their original Track fields (catalogue/API rows are lossy).
   const tracks: Track[] = isTestPlaylist
@@ -151,6 +156,7 @@ export function PlaylistView({ id }: { id: string }) {
     : playlist
       ? playlist.tracks.map(toTrack)
       : [];
+  useCollectionManifest({ kind: "playlist", id: collectionId, title: playlist?.title ?? "Playlist", author: playlist?.author, artworkUrl: playlist?.thumbnail }, tracks, !isOffline && !loading && Boolean(playlist?.id === id));
   const isSaved = savedPlaylists.some((p) => p.id === id);
 
   const savedPlaylistPayload: SavedPlaylist | null = playlist
@@ -187,6 +193,8 @@ export function PlaylistView({ id }: { id: string }) {
   const downloadedCount = tracks.filter((track) => offlineIds.has(track.id)).length;
 
 
+
+  if (isOffline) return <OfflineCollection id={collectionId} onBack={goDetailBack} />;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">

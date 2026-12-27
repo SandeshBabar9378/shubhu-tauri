@@ -7,7 +7,6 @@ import {
   BookmarkMinus,
   BookmarkPlus,
   ChevronRight,
-  Download,
   FolderPlus,
   ListEnd,
   ListMusic,
@@ -18,6 +17,7 @@ import {
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useAnchoredSheet } from "@/hooks/useAnchoredSheet";
+import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 import type { LongPressAnchor } from "@/hooks/useLongPress";
 import { FolderSheet } from "@/components/library/FolderSheet";
 import { applyStableArtworkFallback, getDefaultArtworkFallbackUrl } from "@/lib/artwork";
@@ -118,7 +118,6 @@ function CollectionMenuDialog({
     savedAlbums,
     toggleSavedPlaylist,
     toggleSavedAlbum,
-    downloadTracks,
     createPlaylist,
     addToPlaylist,
     deletePlaylist,
@@ -271,36 +270,6 @@ function CollectionMenuDialog({
     });
   };
 
-  const handleDownloadAll = () => {
-    onClose();
-    void loadCollectionTracks(target).then(async (tracks) => {
-      if (tracks.length === 0) {
-        showSettingSaved("Couldn't load songs");
-        return;
-      }
-      const groupKind = target.kind === "album" ? "album" : "playlist";
-      const result = await downloadTracks(tracks, {
-        kind: groupKind,
-        id: target.kind === "mix" ? `mix:${target.id}` : `${groupKind}:${target.id}`,
-        title: target.title,
-        index: 0,
-        total: tracks.length,
-        artworkUrl: artwork,
-        author: target.author || undefined,
-      });
-      if (result.batchId === "mobile-only") {
-        showSettingSaved("Downloads are available in the mobile app only.");
-      } else if (result.unavailable.length === tracks.length) {
-        showSettingSaved("No songs here have a legal download source.");
-      } else if (result.added.length > 0) {
-        showSettingSaved(`Downloading ${result.added.length} of ${tracks.length} songs…`);
-      } else if (result.duplicates.length > 0) {
-        showSettingSaved("Already downloaded or queued.");
-      } else {
-        showSettingSaved("Nothing to download.");
-      }
-    });
-  };
 
   const handleOpen = () => {
     if (target.kind === "mix" && target.mix) saveLocalMix(target.mix);
@@ -400,10 +369,9 @@ function CollectionMenuDialog({
             <span>Add to folder</span>
             <FolderPlus aria-hidden="true" />
           </button>
-          <button type="button" className="shubhu-colsheet-row" onClick={handleDownloadAll}>
-            <span>Download all</span>
-            <Download aria-hidden="true" />
-          </button>
+          <CollectionDownloadButton showLabel className="shubhu-colsheet-row"
+            group={{ kind: target.kind === "album" ? "album" : "playlist", id: `${target.kind}:${target.id}`, title: target.title, artworkUrl: artwork, author: target.author }}
+            loadTracks={() => loadCollectionTracks(target)} onNotice={showSettingSaved} />
           <button type="button" className="shubhu-colsheet-row" onClick={handleOpen}>
             <span>{openLabel}</span>
             <ChevronRight aria-hidden="true" />

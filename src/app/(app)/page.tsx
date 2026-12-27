@@ -34,7 +34,9 @@ import { useRouter, usePathname } from "@/lib/appRouter";
 import { TrackRow } from "@/components/TrackRow";
 import { SearchResultRow } from "@/components/home/SearchResultRow";
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
-import { PlaylistCard } from "@/components/PlaylistCard";
+import { LibraryDownloadMark, PlaylistCard } from "@/components/PlaylistCard";
+import { OfflineCollection, OfflineCollectionCard, useCollectionManifest } from "@/components/OfflineCollection";
+import { selectCollectionTracks } from "@/lib/downloadCollections";
 import { CreatePlaylistModal } from "@/components/CreatePlaylistModal";
 import { useAppShell } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
@@ -276,10 +278,15 @@ const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
 export default function Home() {
   const router = useRouter();
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist, openImportPlaylist } = useAppShell();
-  const { user, playlists, sharedWithMe, savedPlaylists, savedAlbums, savedPodcasts, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks, refreshLibrary } = usePlayer();
+  const { user, playlists, sharedWithMe, savedPlaylists, savedAlbums, savedPodcasts, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, refreshLibrary } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
   const { isOffline } = useConnectivity();
+  const { downloadCollections: deviceCollections, offlineIds } = usePlayer();
+  const availableCollections = useMemo(() => new Map(deviceCollections.flatMap(collection => {
+    const count = selectCollectionTracks(collection, offlineIds).length;
+    return count ? [[collection.id, { collection, count }] as const] : [];
+  })), [deviceCollections, offlineIds]);
   const localMusic = useLocalMusic();
   const localTracks = useMemo(() => getLocalTracksFromSnapshot(localMusic), [localMusic]);
   const { mode: homeMode } = useHomeMode();
@@ -1041,7 +1048,7 @@ export default function Home() {
       });
     }
 
-    if (currentView === "liked" && user?.id) {
+    if (currentView === "liked" && user?.id && !isOffline) {
       fetch(`/api/library?userId=${user.id}`)
         .then((res) => res.json())
         .then((data) => {
@@ -1057,7 +1064,7 @@ export default function Home() {
         })
         .catch(() => {});
     }
-  }, [currentView, user?.id, likedSongIds]);
+  }, [currentView, user?.id, likedSongIds, isOffline]);
 
   // Recommended For You. The server ranks a per-user slate when it can; the
   // previous local + /api/next build stays as the exact fallback, and the
@@ -1540,6 +1547,13 @@ export default function Home() {
   const activeCustomPlaylist = currentView.startsWith("playlist:")
     ? playlists.find((p) => p.id === currentView.replace("playlist:", ""))
     : null;
+  useCollectionManifest({
+    kind: "playlist", id: `playlist:${activeCustomPlaylist?.id ?? ""}`,
+    title: activeCustomPlaylist?.name ?? "Playlist", artworkUrl: activeCustomPlaylist?.coverUrl,
+    description: activeCustomPlaylist?.description, author: user?.username,
+  }, activeCustomPlaylist?.tracks ?? [], !isOffline && Boolean(activeCustomPlaylist?.tracks));
+  useCollectionManifest({ kind: "playlist", id: "playlist:liked", title: "Liked Songs" },
+    likedTracks, !isOffline && currentView === "liked" && likedTracks.length > 0);
 
   // Custom playlist dominant color
   const playlistDominantColor = useDominantColor(activeCustomPlaylist?.coverUrl);
@@ -1628,11 +1642,11 @@ export default function Home() {
     return tracks;
   };
 
-  const libraryEntryDownloadGroup = (entry: LibraryEntry, total: number) => {
+  const libraryEntryDownloadGroup = (entry: LibraryEntry, total?: number) => {
     if (entry.kind === "shared") {
       return {
         kind: "playlist" as const,
-        id: `playlist:${entry.shared.id}`,
+        id: entry.shared.kind === "reference" && entry.shared.shareToken ? `shared:${entry.shared.shareToken}` : `playlist:${entry.shared.id}`,
         title: entry.name,
         index: 0,
         total,
@@ -1643,7 +1657,7 @@ export default function Home() {
     if (entry.kind === "playlist") {
       return {
         kind: "playlist" as const,
-        id: `playlist:${entry.playlist.id}`,
+        id: entry.mixId ? `mix:${entry.mixId}` : `playlist:${entry.playlist.id}`,
         title: entry.name,
         index: 0,
         total,
@@ -1687,7 +1701,7 @@ export default function Home() {
     }
     return {
       kind: "playlist" as const,
-      id: `playlist:${entry.id}`,
+      id: entry.kind === "liked" ? "playlist:liked" : entry.kind === "downloadtest" ? `playlist:${downloadTestPlaylist.id}` : `playlist:${entry.id}`,
       title: entry.name,
       index: 0,
       total,
@@ -1785,23 +1799,6 @@ export default function Home() {
     }
   };
 
-  const handleLibraryDownload = async () => {
-    const entry = libraryMenuEntry;
-    closeLibraryMenu();
-    if (!entry) return;
-    try {
-      const tracks = await loadLibraryEntryTracks(entry);
-      if (!tracks.length) { setLibraryNotice("No songs to download"); return; }
-      const result = await downloadTracks(tracks, libraryEntryDownloadGroup(entry, tracks.length));
-      setLibraryNotice(
-        result.added.length > 0
-          ? `Downloading ${result.added.length} of ${tracks.length} songs…`
-          : "Those songs are already downloaded or queued.",
-      );
-    } catch {
-      setLibraryNotice("Couldn't load playlist");
-    }
-  };
 
   const handleLibraryPin = () => {
     const entry = libraryMenuEntry;
@@ -3280,7 +3277,10 @@ export default function Home() {
           )}
 
           {/* ===================== LIKED SONGS VIEW ===================== */}
-          {currentView === "liked" && (
+          {(currentView.startsWith("offline:") || (isOffline && (currentView === "liked" || currentView.startsWith("playlist:")))) && (
+            <OfflineCollection id={currentView === "liked" ? "playlist:liked" : currentView.replace(/^offline:/, "")} onBack={goBack} online={!isOffline} />
+          )}
+          {currentView === "liked" && !isOffline && (
             <>
               <div className="sm:hidden -mx-4 -mt-4 -mb-[calc(var(--mobile-chrome-height)+22px)]">
                 <MobileCollectionView
@@ -3482,7 +3482,18 @@ export default function Home() {
           )}
 
           {/* ===================== YOUR LIBRARY VIEW ===================== */}
-          {currentView === "library" && (
+          {currentView === "library" && isOffline && (
+            <div className="space-y-4">
+              <h1 className="text-2xl font-extrabold text-white">Library</h1>
+              <div className="library-grid shubhu-thumb-grid grid grid-cols-3 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-4">
+                {[...availableCollections.values()].map(({ collection, count }) => (
+                  <OfflineCollectionCard key={collection.id} collection={collection} count={count}
+                    onClick={() => setCurrentView(collection.kind === "songs" ? "downloads" : `offline:${collection.id}`)} />
+                ))}
+              </div>
+            </div>
+          )}
+          {currentView === "library" && !isOffline && (
             <div className="shubhu-og-library space-y-6 animate-in fade-in duration-200">
               <div className="flex items-center justify-between">
                 <h1 className="text-3xl font-extrabold text-white tracking-tight">Your Library</h1>
@@ -3662,6 +3673,7 @@ export default function Home() {
                         <div className="relative aspect-square w-full rounded-lg overflow-hidden mb-2 sm:mb-4 shubhu-home-gradient flex items-center justify-center shadow-md group-hover:scale-105 transition-transform duration-300" style={{ "--home-gradient": "var(--home-category-1)" } as React.CSSProperties}>
                           <Heart className="w-10 h-10 sm:w-16 sm:h-16 text-white fill-white shadow-xl" />
                           {pinBadge}
+                          {availableCollections.has("playlist:liked") && <LibraryDownloadMark />}
                         </div>
                         <h3 className="font-semibold text-white text-[13px] sm:text-base truncate mb-0.5 sm:mb-1">
                           Liked Songs
@@ -3772,6 +3784,7 @@ export default function Home() {
                         }}
                         onClick={() => router.push(`/album/${entry.album.id}`)}
                         badge="Album"
+                        downloaded={availableCollections.has(`album:${entry.album.id}`)}
                         compact
                       />
                     );
@@ -3793,6 +3806,7 @@ export default function Home() {
                         }}
                         onClick={() => router.push(`/podcast/${entry.podcast.id}`)}
                         badge="Podcast"
+                        downloaded={availableCollections.has(`podcast:${entry.podcast.id}`)}
                         compact
                       />
                     );
@@ -3812,6 +3826,7 @@ export default function Home() {
                         }}
                         compact
                         badge={isReference ? "Shared · 2-way" : "Saved copy"}
+                        downloaded={availableCollections.has(`playlist:${shared.id}`) || availableCollections.has(`shared:${shared.shareToken}`) || shared.tracks.some(track => offlineIds.has(track.id))}
                         note={isReference ? "You can edit this playlist" : undefined}
                         onClick={() => router.push(entry.href)}
                         onPlay={
@@ -3837,6 +3852,7 @@ export default function Home() {
                           trackCount: entry.saved.trackCount,
                         }}
                         onClick={() => router.push(`/playlist/${entry.saved.id}`)}
+                        downloaded={availableCollections.has(`playlist:${entry.saved.id}`)}
                         compact
                       />
                     );
@@ -3851,6 +3867,7 @@ export default function Home() {
                       pinned={isLibraryPinned(entry.id)}
                       reorderMode={libraryReorderMode && !locked}
                       playlist={pl}
+                      downloaded={(entryMixId && availableCollections.has(`mix:${entryMixId}`)) || availableCollections.has(`playlist:${pl.id}`) || pl.tracks?.some(track => offlineIds.has(track.id))}
                       compact
                       badge={
                         entryMixId
@@ -3976,6 +3993,7 @@ export default function Home() {
                         }}
                         onClick={() => router.push(`/album/${entry.album.id}`)}
                         badge="Album"
+                        downloaded={availableCollections.has(`album:${entry.album.id}`)}
                         compact
                       />
                     ))}
@@ -4005,6 +4023,7 @@ export default function Home() {
                         }}
                         onClick={() => router.push(`/podcast/${podcast.id}`)}
                         badge="Podcast"
+                        downloaded={availableCollections.has(`podcast:${podcast.id}`)}
                         compact
                       />
                     ))}
@@ -4271,7 +4290,7 @@ export default function Home() {
           )}
 
           {/* ===================== CUSTOM PLAYLIST VIEW ===================== */}
-          {activeCustomPlaylist && (
+          {activeCustomPlaylist && !isOffline && (
             <div className="space-y-6 animate-in fade-in duration-200">
               <button
                 onClick={() => goBack()}
@@ -4526,14 +4545,9 @@ export default function Home() {
               >
                 {isLibraryPinned(libraryMenuEntry.id) ? "Unpin" : "Pin to top"}
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => void handleLibraryDownload()}
-                className="block w-full px-4 py-2.5 text-left hover:bg-white/10"
-              >
-                Download
-              </button>
+              <CollectionDownloadButton showLabel className="flex w-full items-center justify-between px-4 py-2.5 text-left hover:bg-white/10"
+                group={libraryEntryDownloadGroup(libraryMenuEntry)}
+                loadTracks={() => loadLibraryEntryTracks(libraryMenuEntry)} onNotice={setLibraryNotice} />
               <button
                 type="button"
                 role="menuitem"

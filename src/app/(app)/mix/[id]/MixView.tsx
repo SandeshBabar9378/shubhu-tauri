@@ -1,4 +1,7 @@
 "use client";
+import { OfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
+import { CollectionDownloadButton } from "@/components/DownloadIndicator";
+import { useConnectivity } from "@/lib/connectivity";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, FolderPlus, ListMusic, Play, Plus } from "lucide-react";
@@ -21,6 +24,8 @@ import { folderItemKey, type LibraryFolder } from "@/lib/libraryFolders";
 import type { OgMix } from "@/lib/ogHome";
 
 export function MixView({ id }: { id: string }) {
+  const { isOffline } = useConnectivity();
+  const collectionId = `mix:${id}`;
   const { goBack, label: backLabel } = useDetailBack();
   const {
     user,
@@ -49,6 +54,7 @@ export function MixView({ id }: { id: string }) {
   const [folderBusy, setFolderBusy] = useState(false);
 
   useEffect(() => {
+    if (isOffline) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -89,7 +95,7 @@ export function MixView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, userId]);
+  }, [id, userId, isOffline]);
 
   useEffect(() => {
     if (!notice) return;
@@ -98,6 +104,7 @@ export function MixView({ id }: { id: string }) {
   }, [notice]);
 
   const tracks: Track[] = mix?.tracks ?? [];
+  useCollectionManifest({ kind: "playlist", id: collectionId, title: mix?.title ?? "Mix", artworkUrl: tracks[0]?.coverUrl }, tracks, !isOffline && !loading && Boolean(mix?.id === id));
   const artwork = tracks[0]?.coverUrl
     ? getArtworkUrlForRole(tracks[0].coverUrl, "large") || getDefaultArtworkFallbackUrl()
     : null;
@@ -284,6 +291,8 @@ export function MixView({ id }: { id: string }) {
     },
   ];
 
+  if (isOffline) return <OfflineCollection id={collectionId} onBack={goBack} />;
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
       <div className="sm:hidden flex-1 min-h-0 flex flex-col">
@@ -397,6 +406,7 @@ export function MixView({ id }: { id: string }) {
                 >
                   <AnimatedShuffle active={isShuffle} className="w-5 h-5" />
                 </button>
+                <CollectionDownloadButton tracks={tracks} group={{ kind: "playlist", id: collectionId, title: mix.title, artworkUrl: artwork ?? undefined }} className="flex h-11 w-11 items-center justify-center rounded-full border border-white/10" />
                 <button
                   type="button"
                   onClick={() => void handleToggleLibrary()}

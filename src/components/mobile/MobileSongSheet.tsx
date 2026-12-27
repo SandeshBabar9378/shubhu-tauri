@@ -4,14 +4,12 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "@/lib/appRouter";
 import {
-  Download,
   EyeOff,
   Heart,
   ListEnd,
   ListMusic,
   ListPlus,
   Share2,
-  Trash2,
   UserRound,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
@@ -19,6 +17,7 @@ import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
 import { useAnchoredSheet } from "@/hooks/useAnchoredSheet";
 import type { LongPressAnchor } from "@/hooks/useLongPress";
 import { useDownload } from "@/hooks/useDownload";
+import { DownloadControlIcon } from "@/components/DownloadIndicator";
 import { AddToPlaylistModal } from "@/components/AddToPlaylistModal";
 import { applyStableArtworkFallback, getStableTrackArtworkUrl } from "@/lib/artwork";
 import { showSettingSaved } from "@/lib/settingsFeedback";
@@ -76,11 +75,6 @@ function SongSheetDialog({
   };
 
   const handleDownload = () => {
-    if (download.busy) {
-      if (download.cancel()) finish("Download cancelled");
-      return;
-    }
-    onClose();
     void download.toggle().then((message) => {
       if (message) showSettingSaved(message);
     });
@@ -148,7 +142,7 @@ function SongSheetDialog({
     })();
   };
 
-  const downloadLabel = download.status === "publishing" ? "Preparing" : download.busy ? download.label : download.publicIncomplete ? "Retry public copy" : download.offline ? "Remove download" : "Download";
+  const downloadLabel = download.label;
 
   return createPortal(
     <div className="shubhu-song-sheet-layer" role="presentation">
@@ -198,7 +192,7 @@ function SongSheetDialog({
 
           <button type="button" className="shubhu-song-sheet-row" onClick={handleDownload}>
             <span>{downloadLabel}</span>
-            {download.offline && !download.publicIncomplete ? <Trash2 aria-hidden="true" /> : <Download aria-hidden="true" />}
+            <DownloadControlIcon status={download.status} progress={download.progress} complete={download.offline} failed={download.publicIncomplete || download.status === "failed"} />
           </button>
           <button type="button" className="shubhu-song-sheet-row" onClick={handlePlayNext}>
             <span>Play next</span>

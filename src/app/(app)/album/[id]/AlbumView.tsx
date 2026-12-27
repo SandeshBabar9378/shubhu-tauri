@@ -1,8 +1,10 @@
 "use client";
+import { OfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
+import { useConnectivity } from "@/lib/connectivity";
 import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, Disc3, Download, Play, Check, Plus, MoreVertical, Mic2 } from "lucide-react";
+import { ArrowLeft, Disc3, Play, Check, Plus, MoreVertical, Mic2 } from "lucide-react";
 import { AnimatedShuffle } from "@/components/animations/MotionIcons";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
@@ -66,8 +68,10 @@ function testAlbumData(): AlbumData {
 }
 
 export function AlbumView({ id }: { id: string }) {
+  const { isOffline } = useConnectivity();
+  const collectionId = `album:${id}`;
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
-  const { playTrack, playShuffledQueue, isShuffle, downloadTracks, offlineIds, savedAlbums, toggleSavedAlbum } = usePlayer();
+  const { playTrack, playShuffledQueue, isShuffle, offlineIds, savedAlbums, toggleSavedAlbum } = usePlayer();
   const { mode } = useDataMode();
   // Apple layout opt-in: phone only, and only while the saved Home layout is
   // "apple". Every other combination keeps the committed page.
@@ -83,6 +87,7 @@ export function AlbumView({ id }: { id: string }) {
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
 
   useEffect(() => {
+    if (isOffline) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
@@ -125,7 +130,7 @@ export function AlbumView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, isOffline]);
 
   // Test fixtures keep their original Track fields (catalogue/API rows are lossy).
   const testTracks = id === TEST_ALBUM_ID ? getDownloadTestAlbum().tracks : [];
@@ -134,31 +139,9 @@ export function AlbumView({ id }: { id: string }) {
     : album
       ? album.tracks.map(toTrack)
       : [];
+  useCollectionManifest({ kind: "album", id: collectionId, title: album?.title ?? "Album", author: album?.author, artworkUrl: album?.thumbnail }, tracks, !isOffline && !loading && Boolean(album && !error));
   const downloadedCount = tracks.filter((track) => offlineIds.has(track.id)).length;
 
-  const handleDownloadAlbum = async () => {
-    if (!album || tracks.length === 0) return;
-    const result = await downloadTracks(tracks, {
-      kind: "album",
-      id: `album:${id}`,
-      title: album.title,
-      index: 0,
-      total: tracks.length,
-      artworkUrl: album.thumbnail || undefined,
-      author: album.author || undefined,
-    });
-    if (result.unavailable.length === tracks.length) {
-      setDownloadNotice("No songs in this album have a legal download source.");
-    } else if (result.added.length > 0) {
-      setDownloadNotice(`Downloading ${result.added.length} of ${tracks.length} songs…`);
-    } else {
-      setDownloadNotice(
-        result.duplicates.length > 0
-          ? "Those songs are already downloaded or queued."
-          : "Nothing to download here.",
-      );
-    }
-  };
 
   const albumArtwork =
     getArtworkUrlForRole(album?.thumbnail || "", "large") || getDefaultArtworkFallbackUrl();
@@ -215,7 +198,6 @@ export function AlbumView({ id }: { id: string }) {
     },
   ];
   if (tracks.length > 0) {
-    mobileMenuItems.push({ label: "Download album", onClick: () => void handleDownloadAlbum() });
   }
   mobileMenuItems.push({ label: "Add to artist page", onClick: handleAddToArtistPage });
 
@@ -230,6 +212,8 @@ export function AlbumView({ id }: { id: string }) {
   ]
     .filter(Boolean)
     .join(" • ");
+
+  if (isOffline) return <OfflineCollection id={collectionId} onBack={goDetailBack} />;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
@@ -246,7 +230,6 @@ export function AlbumView({ id }: { id: string }) {
             onPlus={toggleAlbumInLibrary}
             plusActive={isAlbumSaved}
             plusLabel={isAlbumSaved ? "Remove from Library" : "Add to Library"}
-            onDownload={() => void handleDownloadAlbum()}
             downloadGroup={{ kind: "album", id: `album:${id}`, title: album.title, artworkUrl: albumArtwork }}
             notice={downloadNotice}
           />

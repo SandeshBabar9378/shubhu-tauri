@@ -2,13 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Play, Pause, MoreVertical, X, ListPlus, ListEnd, ListStart, Trash2, Download, DownloadCloud, Mic2 } from "lucide-react";
+import { Play, Pause, MoreVertical, X, ListPlus, ListEnd, ListStart, Trash2, Download, Mic2 } from "lucide-react";
 import { AnimatedHeart, AnimatedListPlus } from "@/components/animations/MotionIcons";
 import { useRouter } from "@/lib/appRouter";
 import { Track } from "@/lib/types";
 import { usePlayer } from "@/context/PlayerContext";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";
-import { DownloadIndicator } from "@/components/DownloadIndicator";
+import { DownloadControlIcon, DownloadIndicator } from "@/components/DownloadIndicator";
 import { useDownload } from "@/hooks/useDownload";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
@@ -462,12 +462,11 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
                 <button
                   onClick={() => {
                     void dl.toggle();
-                    if (!dl.error) setTimeout(closeMenus, 0);
                   }}
-                  disabled={dl.busy}
+                  disabled={dl.status === "publishing"}
                   className="w-full text-left px-2 py-1.5 rounded hover:bg-neutral-800 flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-default"
                 >
-                  {dl.offline ? <DownloadCloud className="w-4 h-4 text-emerald-400" /> : <Download className="w-4 h-4" />}
+                  <DownloadControlIcon status={dl.status} progress={dl.progress} complete={dl.offline} failed={dl.publicIncomplete || dl.status === "failed"} />
                   {dl.label}
                 </button>
                 {dl.inList && !dl.offline && !dl.busy && (
@@ -586,23 +585,14 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
                   <div className="sm:hidden space-y-2">
                     <button
                       onClick={() => {
-                        void dl.toggle().then((message) => message && closeMenus());
+                        void dl.toggle();
                       }}
-                      disabled={dl.busy}
+                      disabled={dl.status === "publishing"}
                       className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer disabled:opacity-60"
                     >
-                      {dl.offline ? <DownloadCloud className="w-5 h-5 text-emerald-400" /> : <Download className="w-5 h-5" />}
+                      <DownloadControlIcon status={dl.status} progress={dl.progress} complete={dl.offline} failed={dl.publicIncomplete || dl.status === "failed"} />
                       <span>{dl.label}</span>
                     </button>
-                    {dl.busy && (
-                      <button
-                        onClick={() => dl.cancel()}
-                        className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
-                      >
-                        <X className="w-5 h-5" />
-                        <span>Cancel download</span>
-                      </button>
-                    )}
                     {dl.status === "failed" && (
                       <button
                         onClick={() => dl.retry()}

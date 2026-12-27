@@ -9,8 +9,6 @@ import {
   Captions,
   Check,
   ChevronDown,
-  Download,
-  DownloadCloud,
   Globe,
   GripVertical,
   Headphones,
@@ -69,6 +67,7 @@ import {
   AnimatedShuffle,
 } from "@/components/animations/MotionIcons";
 import { useDownload } from "@/hooks/useDownload";
+import { DownloadControlIcon } from "@/components/DownloadIndicator";
 import { MobilePlayerDownloadButton } from "@/components/MobilePlayerDownloadButton";
 import { RadioFullscreen } from "@/components/radio/RadioFullscreen";
 import {
@@ -189,6 +188,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
     isShuffle,
     toggleShuffle,
     isRepeat,
+    repeatMode,
     toggleRepeat,
     isResolving,
     likedSongIds,
@@ -1727,7 +1727,8 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
         className={`shubhu-mp-controlSmall ${isRepeat ? "shubhu-mp-controlActive" : ""}`}
         onClick={toggleRepeat}
         aria-pressed={isRepeat}
-        aria-label="Repeat"
+        aria-label={repeatMode === "one" ? "Repeat one" : repeatMode === "all" ? "Repeat all" : "Repeat off"}
+        title={repeatMode === "one" ? "Repeat one" : repeatMode === "all" ? "Repeat all" : "Repeat off"}
       >
         <AnimatedRepeat active={isRepeat} className="" />
       </button>
@@ -2776,7 +2777,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                         }`}
                         onClick={toggleRepeat}
                         aria-pressed={isRepeat}
-                        aria-label="Repeat queue"
+                        aria-label={repeatMode === "one" ? "Repeat one" : repeatMode === "all" ? "Repeat all" : "Repeat off"}
                       >
                         <AnimatedRepeat active={isRepeat} className="" />
                       </button>
@@ -3024,39 +3025,16 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
             <button
               className="shubhu-mp-menuItem"
               onClick={() => {
-                setShowMenu(false);
                 if (!currentTrack) return;
-                if (download.busy) {
-                  showToast(download.label);
-                  return;
-                }
                 void download.toggle().then((message) => message && showToast(message));
               }}
               role="menuitem"
             >
-              {download.offline ? <DownloadCloud className="shubhu-mp-menuIcon" /> : <Download className="shubhu-mp-menuIcon" />}
+              <DownloadControlIcon status={download.status} progress={download.progress} complete={download.offline} failed={download.publicIncomplete || download.status === "failed"} />
               <span>
                 {download.label}
               </span>
             </button>
-            {download.busy && (
-              <div className="shubhu-mp-downloadMeta">
-                <div className="shubhu-mp-downloadTrack">
-                  <div
-                    className="shubhu-mp-downloadFill"
-                    style={{ width: `${Math.round((download.progress ?? 0) * 100)}%` }}
-                  />
-                </div>
-                <button
-                  className="shubhu-mp-downloadAction"
-                  onClick={() => {
-                    if (download.cancel()) showToast("Download cancelled");
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
             {download.error && (
               <div className="shubhu-mp-downloadError">
                 <span>{download.error}</span>

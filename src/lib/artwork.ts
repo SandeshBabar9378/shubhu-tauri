@@ -138,6 +138,7 @@ export function getDefaultArtworkFallbackUrl(): string {
  */
 export function normalizeArtworkUrl(url: string | null | undefined): string {
   const value = (url || "").trim();
+  if (value.startsWith("blob:")) return value;
   if (isFallbackArtworkUrl(value) || !/^(https?:\/\/|\/)/i.test(value)) {
     return getDefaultArtworkFallbackUrl();
   }

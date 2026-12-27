@@ -4,19 +4,18 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "@/lib/appRouter";
 import {
-  Download,
   EyeOff,
   Heart,
   ListEnd,
   ListMusic,
   ListPlus,
   Share2,
-  Trash2,
   UserRound,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
 import { useDownload } from "@/hooks/useDownload";
+import { DownloadControlIcon } from "@/components/DownloadIndicator";
 import { AddToPlaylistModal } from "@/components/AddToPlaylistModal";
 import { applyStableArtworkFallback, getStableTrackArtworkUrl } from "@/lib/artwork";
 import { showSettingSaved } from "@/lib/settingsFeedback";
@@ -132,10 +131,6 @@ function ActionSheetDialog({
   };
 
   const handleDownload = () => {
-    if (download.busy) {
-      if (download.cancel()) showSettingSaved("Download cancelled");
-      return;
-    }
     void download.toggle().then((message) => {
       if (message) showSettingSaved(message);
     });
@@ -209,7 +204,7 @@ function ActionSheetDialog({
     finish("Not interested — fewer songs like this");
   };
 
-  const downloadLabel = download.status === "publishing" ? "Preparing" : download.busy ? download.label : download.publicIncomplete ? "Retry public copy" : download.offline ? "Remove download" : "Download";
+  const downloadLabel = download.label;
 
   return createPortal(
     <div className="shubhu-sheet2-layer" role="presentation">
@@ -286,7 +281,7 @@ function ActionSheetDialog({
             </button>
             <button type="button" className="shubhu-sheet2-action" onClick={handleDownload}>
               <span className="shubhu-sheet2-actionIcon">
-                {download.offline && !download.publicIncomplete ? <Trash2 aria-hidden="true" /> : <Download aria-hidden="true" />}
+                <DownloadControlIcon status={download.status} progress={download.progress} complete={download.offline} failed={download.publicIncomplete || download.status === "failed"} />
               </span>
               <span className="shubhu-sheet2-actionLabel">{downloadLabel}</span>
             </button>

@@ -833,6 +833,7 @@ object ShubhuAudioScanner {
 object ShubhuPublicDownloads {
   private const val TAG = "ShubhuDownloads"
   const val ROOT = "Music/Shubhu"
+  private const val PENDING_COPIES = "shubhu_pending_public_copies"
 
   /** Shown in Settings; built from the same folder the publisher writes to. */
   fun downloadsFolderLabel(): String = "Internal Storage/$ROOT/Downloads"
@@ -934,7 +935,7 @@ object ShubhuPublicDownloads {
         val stored = verifyStored(ctx.contentResolver, uri)
         if (stored != null && stored.optLong("size") == previous.optLong("bytes") &&
             stored.optString("relativePath") == folder && stored.optString("displayName") == previous.optString("displayName") &&
-            stored.optString("mimeType") == previous.optString("mimeType") &&
+            sameFormat(previous.optString("mimeType"), stored.optString("mimeType")) &&
             runCatching { ctx.contentResolver.openInputStream(uri)?.let { digest(it) } == previous.optString("sha256") }.getOrDefault(false)) {
           return previous.put("existing", true).put("sourceBytes", source.length())
         }
@@ -982,6 +983,18 @@ object ShubhuPublicDownloads {
     val resolver = app.contentResolver
     val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     val bytes = source.length()
+    val pending = app.getSharedPreferences(PENDING_COPIES, Context.MODE_PRIVATE)
+    // Only receipts from this publisher are eligible for cleanup, and only
+    // while MediaStore still marks them pending. Finalized files are kept.
+    for (key in pending.all.keys) {
+      val stale = Uri.parse(key)
+      val handled = runCatching {
+        resolver.query(stale, arrayOf(MediaStore.Audio.Media.IS_PENDING), null, null, null)?.use {
+          if (it.moveToFirst() && it.getInt(0) == 1) resolver.delete(stale, null, null) == 1 else true
+        } ?: false
+      }.getOrDefault(false)
+      if (handled) pending.edit().remove(key).apply()
+    }
 
     try {
       // Reuse an identical public copy if one already exists, otherwise pick a
@@ -997,7 +1010,7 @@ object ShubhuPublicDownloads {
         }.getOrDefault(false)
         val stored = if (sameBytes) verifyStored(resolver, existingUri) else null
         if (stored != null && stored.optString("relativePath") == folder &&
-            stored.optString("displayName") == displayName && stored.optString("mimeType") == mime &&
+            stored.optString("displayName") == displayName && sameFormat(mime, stored.optString("mimeType")) &&
             stored.optLong("size", -1L) == bytes) {
           val publicPath = "Internal storage/$folder$displayName"
           Log.i(TAG, "public audio already exists path=$publicPath bytes=$bytes")
@@ -1030,28 +1043,47 @@ object ShubhuPublicDownloads {
       val uri = resolver.insert(collection, values)
         ?: throw IOException("Android MediaStore did not create a file entry.")
       try {
+        if (!pending.edit().putBoolean(uri.toString(), true).commit()) {
+          throw IOException("Could not record the pending public copy.")
+        }
         val out = resolver.openOutputStream(uri, "w")
           ?: throw IOException("Could not open the public download file for writing.")
-        out.use { stream ->
+        val written = out.use { stream ->
           source.inputStream().use { input -> input.copyTo(stream) }
         }
+        if (written != bytes) throw IOException("Public copy stopped at $written of $bytes bytes.")
         val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
-        resolver.update(uri, done, null, null)
+        if (resolver.update(uri, done, null, null) != 1) throw IOException("MediaStore did not finalize the public file.")
+        pending.edit().remove(uri.toString()).apply()
       } catch (t: Throwable) {
-        runCatching { resolver.delete(uri, null, null) }
+        if (runCatching { resolver.delete(uri, null, null) }.getOrDefault(0) == 1) {
+          pending.edit().remove(uri.toString()).apply()
+        }
         throw t
       }
       // Verify the stored entry: the real MediaStore row, its size and its
       // actual location. Never report success from the request values alone.
-      val stored = verifyStored(resolver, uri)
-      if (stored == null || stored.optLong("size", -1L) != bytes ||
-          stored.optString("relativePath") != folder || stored.optString("mimeType") != mime) {
-        runCatching { resolver.delete(uri, null, null) }
-        Log.w(TAG, "public audio verify failed uri=$uri expected=$bytes got=${stored?.optLong("size", -1L)}")
+      var stored = verifyStored(resolver, uri)
+      repeat(2) {
+        if (stored == null) {
+          Thread.sleep(80)
+          stored = verifyStored(resolver, uri)
+        }
+      }
+      val verified = stored
+      if (verified == null || verified.optLong("size", -1L) != bytes ||
+          verified.optString("relativePath") != folder || !sameFormat(mime, verified.optString("mimeType")) ||
+          !verified.optString("displayName").endsWith(".$ext", ignoreCase = true)) {
+        // A delayed or mismatched metadata row does not justify deleting a
+        // complete, finalized file. Recovery can recheck it and reuse it.
+        if (verified != null && verified.optLong("size", -1L) != bytes) {
+          runCatching { resolver.delete(uri, null, null) }
+        }
+        Log.w(TAG, "public audio verify failed uri=$uri expected=$bytes got=${verified?.optLong("size", -1L)}")
         return errorJson("verify_failed", "The public copy could not be verified in Music/Shubhu/Downloads.")
       }
-      val actualName = stored.optString("displayName", displayName).ifBlank { displayName }
-      val actualFolder = stored.optString("relativePath", folder).let { if (it.endsWith("/")) it else "$it/" }
+      val actualName = verified.optString("displayName", displayName).ifBlank { displayName }
+      val actualFolder = verified.optString("relativePath", folder).let { if (it.endsWith("/")) it else "$it/" }
       val publicPath = "Internal Storage/$actualFolder$actualName"
       Log.i(TAG, "saved public audio path=$publicPath bytes=$bytes uri=$uri")
       return JSONObject()
@@ -1117,8 +1149,14 @@ object ShubhuPublicDownloads {
         dest = File(dir, displayName)
         suffix += 1
       }
-      source.inputStream().use { input ->
-        FileOutputStream(dest).use { out -> input.copyTo(out) }
+      if (!dest.createNewFile()) throw IOException("The public filename is already in use.")
+      try {
+        source.inputStream().use { input ->
+          FileOutputStream(dest).use { out -> input.copyTo(out) }
+        }
+      } catch (t: Throwable) {
+        runCatching { dest.delete() }
+        throw t
       }
       if (!dest.exists() || dest.length() != bytes) {
         runCatching { dest.delete() }
@@ -1143,6 +1181,13 @@ object ShubhuPublicDownloads {
     }
   }
 
+  // MediaProvider can canonicalize MIME types (such as audio/x-m4a) while scanning.
+  private fun sameFormat(requested: String, stored: String): Boolean {
+    val extension = ShubhuPublicStorage.extensionForAudioMimeType(requested)
+    return extension.isNotEmpty() && (extension == ShubhuPublicStorage.extensionForAudioMimeType(stored) ||
+      (extension == "ogg" && stored.equals("audio/opus", ignoreCase = true)))
+  }
+
   private fun verifyStored(
     resolver: android.content.ContentResolver,
     uri: Uri,
@@ -1158,10 +1203,11 @@ object ShubhuPublicDownloads {
       )
       resolver.query(uri, projection, null, null, null)?.use { c ->
         if (!c.moveToFirst() || c.getInt(4) != 0) return null
-        if (resolver.openInputStream(uri)?.use { it.read() >= 0 } != true) return null
+        val bytes = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: return null
+        if (bytes <= 0) return null
         JSONObject()
           .put("id", c.getLong(0))
-          .put("size", if (c.isNull(1)) -1L else c.getLong(1))
+          .put("size", bytes)
           .put("displayName", c.getString(2) ?: "")
           .put("relativePath", c.getString(3) ?: "")
           .put("mimeType", c.getString(5) ?: "")
@@ -1169,6 +1215,24 @@ object ShubhuPublicDownloads {
     } catch (_: Throwable) {
       null
     }
+  }
+
+  /** Check an existing receipt without asking for read access to other apps' files. */
+  fun hasPublicCopy(ctx: Context, value: String, bytes: Long): Boolean {
+    if (bytes <= 0L) return false
+    val uri = Uri.parse(value)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && uri.scheme == "file") {
+      val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+      val path = uri.path ?: return false
+      return runCatching {
+        val file = File(path).canonicalFile
+        file.path.startsWith(File(root, "Shubhu/Downloads").canonicalPath + "/") &&
+          file.isFile && file.canRead() && file.length() == bytes
+      }.getOrDefault(false)
+    }
+    if (uri.scheme != "content" || uri.authority != "media") return false
+    val stored = verifyStored(ctx.contentResolver, uri) ?: return false
+    return stored.optString("relativePath").startsWith("$ROOT/Downloads/") && stored.optLong("size") == bytes
   }
 
   /**

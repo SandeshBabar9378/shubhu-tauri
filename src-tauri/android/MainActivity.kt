@@ -202,6 +202,11 @@ data class NativePlayerState(
   val buffering: Boolean,
   val rate: Double,
   val error: String? = null,
+  val localTrackId: String? = null,
+  val localQueue: Boolean = false,
+  val localSleepEnded: Boolean = false,
+  val localTransitionReason: Int? = null,
+  val failedLocalIds: List<String> = emptyList(),
 )
 
 // ── YouTube stream resolver (OpenTune-style client walk) ─────────────────────
@@ -949,17 +954,44 @@ object ShubhuPlayer {
         return super.isCommandAvailable(command)
       }
 
-      override fun seekToNext() { notifyJs("next") }
-      override fun seekToNextMediaItem() { notifyJs("next") }
-      override fun seekToPrevious() { notifyJs("previous") }
-      override fun seekToPreviousMediaItem() { notifyJs("previous") }
+      override fun seekToNext() { if (localQueue) stepLocalQueue(true) else notifyJs("next") }
+      override fun seekToNextMediaItem() { if (localQueue) stepLocalQueue(true) else notifyJs("next") }
+      override fun seekToPrevious() { if (localQueue) stepLocalQueue(false) else notifyJs("previous") }
+      override fun seekToPreviousMediaItem() { if (localQueue) stepLocalQueue(false) else notifyJs("previous") }
     }
 
     p.addListener(object : Player.Listener {
+      override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        localTransitionReason = if (localQueue) reason else null
+      }
+
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (localQueue && !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+          localSleepEnded = true
+          releaseWakeLock()
+        }
+      }
+
       override fun onPlayerError(error: PlaybackException) {
         lastError = error.message ?: "Playback error"
         Log.e(NATIVE_TAG, "playerError ${error.errorCodeName}: ${error.message}", error)
         releaseWakeLock()
+        if (localQueue) {
+          val failedItem = p.currentMediaItem
+          failedItem?.takeIf { it.localConfiguration?.uri?.path?.endsWith(".audio") == true }?.let {
+            failedLocalIds.add(it.mediaId)
+          }
+          main.post {
+            if (!localQueue || p.currentMediaItem !== failedItem || p.playerError !== error) return@post
+            val index = p.currentMediaItemIndex
+            if (p.mediaItemCount > 1 && (p.hasNextMediaItem() || p.repeatMode == Player.REPEAT_MODE_ALL)) {
+              p.removeMediaItem(index)
+              lastError = null
+              p.prepare()
+              appCtx?.let { play(it) }
+            }
+          }
+        }
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1012,12 +1044,20 @@ object ShubhuPlayer {
       buffering = buffering,
       rate = p.playbackParameters.speed.toDouble(),
       error = lastError,
+      localTrackId = p.currentMediaItem?.mediaId?.takeIf { localQueue },
+      localQueue = localQueue,
+      localSleepEnded = localSleepEnded,
+      localTransitionReason = localTransitionReason,
+      failedLocalIds = failedLocalIds.toList(),
     )
   }
 
-  fun setSource(ctx: Context, src: String, title: String?, artist: String?, artworkUrl: String?) {
-    ensure(ctx)
-    val p = exo ?: return
+  private var localQueue = false
+  private var localSleepEnded = false
+  private var localTransitionReason: Int? = null
+  private val failedLocalIds = linkedSetOf<String>()
+
+  private fun mediaItem(src: String, title: String?, artist: String?, artworkUrl: String?, id: String = ""): MediaItem {
     val metadata = MediaMetadata.Builder().apply {
       if (!title.isNullOrBlank()) setTitle(title)
       if (!artist.isNullOrBlank()) setArtist(artist)
@@ -1025,16 +1065,85 @@ object ShubhuPlayer {
         runCatching { Uri.parse(artworkUrl) }.onSuccess { setArtworkUri(it) }
       }
     }.build()
-    val item = MediaItem.Builder().setUri(src).setMediaMetadata(metadata).build()
+    return MediaItem.Builder().setUri(src).setMediaId(id).setMediaMetadata(metadata).build()
+  }
+
+  fun setSource(ctx: Context, src: String, title: String?, artist: String?, artworkUrl: String?) {
+    ensure(ctx)
+    val p = exo ?: return
+    localQueue = false
+    localSleepEnded = false
+    localTransitionReason = null
+    failedLocalIds.clear()
+    p.repeatMode = Player.REPEAT_MODE_OFF
+    p.shuffleModeEnabled = false
+    p.setPauseAtEndOfMediaItems(false)
     lastError = null
-    p.setMediaItem(item)
+    p.setMediaItem(mediaItem(src, title, artist, artworkUrl))
     p.prepare()
+  }
+
+  fun setLocalQueue(ctx: Context, payload: org.json.JSONArray, selected: String, position: Double, shuffle: Boolean, repeat: String, sleep: Boolean) {
+    ensure(ctx)
+    val p = exo ?: return
+    val items = (0 until payload.length()).map { i ->
+      val row = payload.getJSONObject(i)
+      val uri = Uri.parse(row.getString("uri"))
+      require(uri.scheme == "file" || uri.scheme == "content") { "Offline queue entries must be local." }
+      mediaItem(uri.toString(), row.optString("title"), row.optString("artist"), row.optString("artworkUrl"), row.getString("id"))
+    }
+    val index = items.indexOfFirst { it.mediaId == selected }
+    require(index >= 0) { "The selected local file is unavailable." }
+    localQueue = true
+    localSleepEnded = false
+    localTransitionReason = null
+    failedLocalIds.clear()
+    lastError = null
+    p.setMediaItems(items, index, (position.coerceAtLeast(0.0) * 1000).toLong())
+    setLocalOptions(shuffle, repeat, sleep)
+    p.prepare()
+  }
+
+  fun setLocalOptions(shuffle: Boolean, repeat: String, sleep: Boolean) {
+    if (!localQueue) return
+    val p = exo ?: return
+    p.repeatMode = when {
+      sleep -> Player.REPEAT_MODE_OFF
+      repeat == "one" -> Player.REPEAT_MODE_ONE
+      repeat == "all" -> Player.REPEAT_MODE_ALL
+      else -> Player.REPEAT_MODE_OFF
+    }
+    p.shuffleModeEnabled = shuffle
+    p.setPauseAtEndOfMediaItems(sleep)
+    if (!sleep) localSleepEnded = false
+  }
+
+  fun stepLocalQueue(next: Boolean) {
+    if (!localQueue) return
+    val p = exo ?: return
+    val repeat = p.repeatMode
+    if (repeat == Player.REPEAT_MODE_ONE) p.repeatMode = Player.REPEAT_MODE_OFF
+    if (next) p.seekToNextMediaItem() else p.seekToPrevious()
+    p.repeatMode = repeat
+  }
+
+  fun orderLocalQueue(order: org.json.JSONArray) {
+    if (!localQueue) return
+    val p = exo ?: return
+    var destination = 0
+    for (requested in 0 until order.length()) {
+      val id = order.getString(requested)
+      val from = (destination until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == id } ?: continue
+      if (from != destination) p.moveMediaItem(from, destination)
+      destination++
+    }
   }
 
   fun play(ctx: Context) {
     ensure(ctx)
     val p = exo ?: return
     if (p.mediaItemCount == 0) return
+    localSleepEnded = false
     if (p.playbackState == Player.STATE_IDLE) {
       p.prepare()
     } else if (p.playbackState == Player.STATE_ENDED) {
@@ -1156,6 +1265,7 @@ object DownloadNotifier {
     val all = notes.values.toList()
     val active = all.filter { it.status == "running" }
     val done = all.filter { it.status == "done" }
+    val paused = all.filter { it.status == "paused" }
     val failed = all.filter { it.status == "error" || it.status == "cancelled" }
     val builder = NotificationCompat.Builder(ctx, CHANNEL_DOWNLOADS)
       .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -1165,7 +1275,7 @@ object DownloadNotifier {
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
     if (active.isNotEmpty()) {
-      val total = active.sumOf { it.total }
+      val total = if (active.any { it.total <= 0L }) 0L else active.sumOf { it.total }
       val loaded = active.sumOf { it.loaded }
       val pct = if (total > 0) ((loaded * 100) / total).toInt().coerceIn(0, 100) else 0
       val what = if (active.size == 1) active[0].title else "${active.size} songs"
@@ -1184,8 +1294,13 @@ object DownloadNotifier {
     } else if (done.isNotEmpty()) {
       builder
         .setSmallIcon(android.R.drawable.stat_sys_download_done)
-        .setContentTitle(if (done.size == 1) "Download complete" else "${done.size} downloads complete")
-        .setContentText(if (done.size == 1) done[0].title else "Saved in your library")
+        .setContentTitle(if (done.size == 1) "Audio received" else "${done.size} audio files received")
+        .setContentText("Open Shubhu to check offline and public storage")
+        .setOngoing(false)
+    } else if (paused.isNotEmpty()) {
+      builder
+        .setContentTitle("Download paused")
+        .setContentText(paused.first().title)
         .setOngoing(false)
     } else {
       builder
@@ -1285,6 +1400,8 @@ class ShubhuNativeBridge(private val activity: Activity) {
     @Volatile var mimeType: String = "audio/mp4"
     @Volatile var error: String? = null
     @Volatile var cancelled: Boolean = false
+    @Volatile var paused: Boolean = false
+    val stopped = CountDownLatch(1)
     @Volatile var file: File? = null
     @Volatile var connection: HttpURLConnection? = null
   }
@@ -1342,6 +1459,11 @@ class ShubhuNativeBridge(private val activity: Activity) {
       .put("isPlaying", s.isPlaying)
       .put("buffering", s.buffering)
       .put("rate", s.rate)
+      .put("localQueue", s.localQueue)
+      .put("localSleepEnded", s.localSleepEnded)
+    s.localTrackId?.let { obj.put("localTrackId", it) }
+    s.localTransitionReason?.let { obj.put("localTransitionReason", it) }
+    if (s.failedLocalIds.isNotEmpty()) obj.put("failedLocalIds", org.json.JSONArray(s.failedLocalIds))
     if (!s.error.isNullOrBlank()) obj.put("error", s.error)
     return obj
   }
@@ -1407,6 +1529,30 @@ class ShubhuNativeBridge(private val activity: Activity) {
     }
     Log.i(NATIVE_TAG, "setSource host=${runCatching { URL(clean).host }.getOrDefault("local")} title=$title")
     ShubhuPlayer.setSource(appContext, clean, title, artist, artworkUrl)
+    ok(stateJson())
+  }
+
+  @JavascriptInterface
+  fun setLocalQueue(items: String, selected: String, position: Double, shuffle: Boolean, repeat: String, sleep: Boolean): String = onMain {
+    ShubhuPlayer.setLocalQueue(appContext, org.json.JSONArray(items), selected, position, shuffle, repeat, sleep)
+    ok(stateJson())
+  }
+
+  @JavascriptInterface
+  fun setLocalQueueOptions(shuffle: Boolean, repeat: String, sleep: Boolean): String = onMain {
+    ShubhuPlayer.setLocalOptions(shuffle, repeat, sleep)
+    ok(stateJson())
+  }
+
+  @JavascriptInterface
+  fun stepLocalQueue(next: Boolean): String = onMain {
+    ShubhuPlayer.stepLocalQueue(next)
+    ok(stateJson())
+  }
+
+  @JavascriptInterface
+  fun orderLocalQueue(ids: String): String = onMain {
+    ShubhuPlayer.orderLocalQueue(org.json.JSONArray(ids))
     ok(stateJson())
   }
 
@@ -1594,6 +1740,12 @@ class ShubhuNativeBridge(private val activity: Activity) {
     fail(t.message ?: "Could not request download permission")
   }
 
+  @JavascriptInterface
+  fun verifyPublicDownload(uri: String, bytes: Double): String {
+    val verified = bytes.isFinite() && ShubhuPublicDownloads.hasPublicCopy(appContext, uri, bytes.toLong())
+    return JSONObject().put("ok", true).put("verified", verified).toString()
+  }
+
   // ── Public publish of bytes the web layer already downloaded ─────────────
   // Direct-URL sources (not resolved by the native YouTube resolver) arrive in
   // the web layer first. These chunk calls hand the same bytes to the MediaStore
@@ -1748,30 +1900,54 @@ class ShubhuNativeBridge(private val activity: Activity) {
   @JavascriptInterface
   fun uploadLocalAudio(trackId: String?, offset: Double, base64Chunk: String?, last: Boolean): String {
     val id = trackId?.trim().orEmpty()
-    if (id.isEmpty() || id.length > 200) return fail("Invalid track id")
-    val safeId = id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+    if (id.isEmpty() || id.length > 240) return fail("Invalid track id")
     return try {
-      val dir = File(appContext.filesDir, "offline-audio").apply { mkdirs() }
-      val file = File(dir, "$safeId.m4a")
+      val file = stagedAudioFile(id)
+      val partial = File(file.parentFile, "${file.name}.part")
       val bytes = Base64.decode(base64Chunk ?: "", Base64.DEFAULT)
-      RandomAccessFile(file, "rw").use { raf ->
+      RandomAccessFile(partial, "rw").use { raf ->
         val start = if (offset.isFinite() && offset > 0.0) offset.toLong() else 0L
         if (start == 0L) raf.setLength(0L)
+        if (raf.length() != start) throw IOException("Offline audio upload is incomplete")
         raf.seek(start)
         raf.write(bytes)
       }
-      val out = JSONObject().put("ok", true).put("bytes", file.length())
-      if (last) out.put("localUrl", "file://" + file.absolutePath)
+      val out = JSONObject().put("ok", true).put("bytes", partial.length())
+      if (last) {
+        if (!partial.renameTo(file)) throw IOException("Could not finalize offline audio")
+        out.put("localUrl", Uri.fromFile(file).toString())
+      }
       out.toString()
     } catch (t: Throwable) {
       fail(t.message ?: "Could not store local audio")
     }
   }
 
+  private fun stagedAudioFile(id: String): File {
+    val key = java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
+      .joinToString("") { "%02x".format(it.toInt() and 255) }
+    val dir = File(appContext.cacheDir, "offline-playback").apply { mkdirs() }
+    return File(dir, "$key.audio")
+  }
+
+  @JavascriptInterface
+  fun lookupLocalAudio(key: String, size: Double): String {
+    if (key.isBlank() || key.length > 240 || !size.isFinite() || size <= 0) return fail("Invalid audio key")
+    val file = stagedAudioFile(key)
+    val result = JSONObject().put("ok", true)
+    if (file.isFile && file.length() == size.toLong()) result.put("localUrl", Uri.fromFile(file).toString())
+    return result.toString()
+  }
+
   // ── On-device downloads ──────────────────────────────────────────────────
 
-  private fun safeJobId(raw: String?): String =
-    raw?.trim().orEmpty().replace(Regex("[^A-Za-z0-9_.-]"), "_")
+  private fun safeJobId(raw: String?): String {
+    val id = raw?.trim().orEmpty()
+    if (id.isEmpty() || id.length > 240) return ""
+    if (id.length <= 120 && id.matches(Regex("[A-Za-z0-9_.-]+"))) return id
+    return "id-" + java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
+      .joinToString("") { "%02x".format(it.toInt() and 255) }
+  }
 
   @JavascriptInterface
   fun setDownloadTitle(jobId: String?, title: String?) {
@@ -1788,7 +1964,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     if (safeId.isEmpty() || safeId.length > 120) return fail("Invalid download job id")
     if (video.length != 11) return fail("Invalid videoId")
     val existing = downloads[safeId]
-    if (existing != null && existing.status == "running") {
+    if (existing != null && existing.status == "running" && !existing.cancelled) {
       return JSONObject().put("ok", true).put("status", "running").toString()
     }
     val state = DownloadState()
@@ -1799,7 +1975,10 @@ class ShubhuNativeBridge(private val activity: Activity) {
     DownloadNotifier.update(appContext, safeId, title, 0, 0, "running", null)
     DownloadNotifier.startService(appContext)
     acquireDownloadWakeLock()
-    downloadPool.execute { runDownload(safeId, video, q, state, title) }
+    downloadPool.execute {
+      existing?.stopped?.await()
+      runDownload(safeId, video, q, state, title)
+    }
     return JSONObject().put("ok", true).put("status", "running").toString()
   }
 
@@ -1876,6 +2055,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
       Log.i(NATIVE_TAG, "finishDownload id=$id public=${publicResult.optBoolean("ok")} path=${publicResult.optString("publicPath")} error=${publicResult.optString("error")}")
     }
     runCatching { tempFile?.delete() }
+    runCatching { downloadPartialMetadata(id).delete() }
     return JSONObject()
       .put("ok", true)
       .apply { if (publicResult != null) put("public", publicResult) }
@@ -1885,7 +2065,10 @@ class ShubhuNativeBridge(private val activity: Activity) {
   @JavascriptInterface
   fun cancelDownload(jobId: String?): String {
     val id = safeJobId(jobId)
-    val state = downloads[id] ?: return JSONObject().put("ok", true).toString()
+    val state = downloads[id]
+    runCatching { downloadPartialMetadata(id).delete() }
+    if (state == null) return JSONObject().put("ok", true).toString()
+    state.paused = false
     state.cancelled = true
     if (state.status == "running") state.status = "cancelled"
     runCatching { state.connection?.disconnect() }
@@ -1893,6 +2076,20 @@ class ShubhuNativeBridge(private val activity: Activity) {
     DownloadNotifier.update(appContext, id, title, state.loaded, state.total, "cancelled", null)
     return JSONObject().put("ok", true).toString()
   }
+
+  @JavascriptInterface
+  fun pauseDownload(jobId: String?): String {
+    val id = safeJobId(jobId)
+    downloads[id]?.let { state ->
+      state.paused = true
+      state.cancelled = true
+      runCatching { state.connection?.disconnect() }
+    }
+    return JSONObject().put("ok", true).toString()
+  }
+
+  private fun downloadPartialMetadata(id: String): File =
+    File(File(appContext.filesDir, "shubhu-downloads"), "$id.json")
 
   private fun acquireDownloadWakeLock() {
     try {
@@ -1929,8 +2126,12 @@ class ShubhuNativeBridge(private val activity: Activity) {
   ) {
     var finalStatus = "error"
     var finalError: String? = "Download failed"
+    var etag: String? = null
+    var itag = -1
+    val metadata = downloadPartialMetadata(safeId)
     try {
       var pick = YtResolver.resolve(videoId, quality)
+      itag = pick.itag
       state.mimeType = pick.mimeType
       if (state.cancelled) {
         state.status = "cancelled"
@@ -1947,7 +2148,6 @@ class ShubhuNativeBridge(private val activity: Activity) {
         }
       }
       val file = File(dir, "$safeId.bin")
-      file.delete()
       state.file = file
 
       // Fetch in the same 512 KB range pieces the player uses; the headers are
@@ -1955,12 +2155,40 @@ class ShubhuNativeBridge(private val activity: Activity) {
       // fresh resolve and the download continues at the same byte offset.
       var offset = 0L
       var total = -1L
+      val saved = runCatching { JSONObject(metadata.readText()) }.getOrNull()
+      val validator = saved?.optString("etag").orEmpty()
+      if (saved != null && saved.optString("video") == videoId && saved.optString("quality") == quality &&
+          saved.optInt("itag") == itag && saved.optString("mime") == pick.mimeType &&
+          validator.startsWith("\"") && validator.endsWith("\"") &&
+          file.length() in 1L until saved.optLong("total") && saved.optLong("bytes") == file.length()) {
+        etag = validator
+        offset = file.length()
+        total = saved.optLong("total")
+        state.loaded = offset
+        state.total = total
+      }
+      metadata.delete()
+      var validatingResume = offset > 0
       var renews = 0
       var finished = false
       var lastNotifyAt = 0L
       var failure: String? = null
 
-      file.outputStream().use { out ->
+      RandomAccessFile(file, "rw").use { out ->
+        out.setLength(offset)
+        out.seek(offset)
+        var mayRestart = true
+        fun restartTransfer() {
+          validatingResume = false
+          etag = null
+          offset = 0
+          total = -1
+          state.loaded = 0
+          state.total = 0
+          out.setLength(0)
+          out.seek(0)
+          mayRestart = false
+        }
         while (!finished && failure == null && !state.cancelled) {
           if (total > 0L && offset >= total) {
             finished = true
@@ -1981,6 +2209,8 @@ class ShubhuNativeBridge(private val activity: Activity) {
               c.setRequestProperty("User-Agent", "Shubhu/1.0 (Android)")
             }
             c.setRequestProperty("Range", "bytes=$offset-${offset + want - 1}")
+            c.setRequestProperty("Accept-Encoding", "identity")
+            if (offset > 0 && etag != null) c.setRequestProperty("If-Range", etag)
             val code = c.responseCode
             if (code !in 200..299) {
               if ((code == 403 || code == 404 || code == 410) && renews < 2) {
@@ -1988,36 +2218,67 @@ class ShubhuNativeBridge(private val activity: Activity) {
                 Log.i(NATIVE_TAG, "download re-resolve after HTTP $code job=$safeId offset=$offset")
                 val fresh = YtResolver.resolve(videoId, quality, fresh = true)
                 if (offset > 0L && (fresh.itag != pick.itag || fresh.mimeType != pick.mimeType)) {
-                  failure = "Audio format changed during download; retry the complete file."
-                  break
+                  if (!mayRestart) {
+                    failure = "Audio format changed during download; retry the complete file."
+                    break
+                  }
+                  restartTransfer()
                 }
                 pick = fresh
+                itag = fresh.itag
                 state.mimeType = fresh.mimeType
+                continue
+              }
+              if (validatingResume && code == 416 && mayRestart) {
+                restartTransfer()
                 continue
               }
               failure = "The audio source refused the download (HTTP $code)."
               break
             }
             val straight = code == 200
+            val responseMime = c.getHeaderField("Content-Type").orEmpty().substringBefore(';').lowercase()
+            if (responseMime.startsWith("text/") || responseMime == "application/json") {
+              failure = "The audio source returned a non-audio response."
+              break
+            }
+            val range = Regex("""bytes (\d+)-(\d+)/(\d+)""").matchEntire(c.getHeaderField("Content-Range").orEmpty())
+            val rangeStart = range?.groupValues?.get(1)?.toLongOrNull()
+            val rangeEnd = range?.groupValues?.get(2)?.toLongOrNull()
+            val rangeTotal = range?.groupValues?.get(3)?.toLongOrNull()
+            val responseTag = c.getHeaderField("ETag")?.takeIf { it.startsWith("\"") && it.endsWith("\"") }
+            val matchingRange = code == 206 && rangeStart == offset && rangeEnd != null && rangeTotal != null &&
+              rangeEnd >= offset && rangeEnd < rangeTotal && rangeEnd - offset < want &&
+              (total <= 0 || total == rangeTotal) && (etag == null || etag == responseTag)
+            if (offset > 0L && !matchingRange && mayRestart) {
+              restartTransfer()
+              continue
+            }
+            validatingResume = false
             if (offset > 0L && straight) {
               failure = "Audio source ignored the resume range; retry the complete file."
               break
             }
-            if (code == 206 && c.getHeaderField("Content-Range")?.startsWith("bytes $offset-") != true) {
+            if (!straight && !matchingRange) {
               failure = "Audio source returned an unexpected byte range."
               break
             }
-            if (!straight && total <= 0L) {
-              total = YtResolver.totalFromContentRange(c.getHeaderField("Content-Range"))
-              if (total > 0L) state.total = total
+            if (!straight) {
+              total = rangeTotal!!
+              if (offset == 0L) etag = responseTag
+            } else {
+              total = c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1
             }
+            state.total = total.coerceAtLeast(0L)
+            val expected = if (straight) total else rangeEnd!! - offset + 1L
             c.inputStream.use { input ->
               val buf = ByteArray(64 * 1024)
               var pieceRead = 0L
               while (true) {
                 if (state.cancelled) break
-                if (!straight && pieceRead >= want) break
-                val read = input.read(buf)
+                if (expected >= 0L && pieceRead >= expected) break
+                val limit = if (expected >= 0L) minOf(buf.size.toLong(), expected - pieceRead).toInt() else buf.size
+                val read = input.read(buf, 0, limit)
                 if (read < 0) break
                 if (read == 0) continue
                 out.write(buf, 0, read)
@@ -2032,7 +2293,10 @@ class ShubhuNativeBridge(private val activity: Activity) {
                   )
                 }
               }
-              if (straight || pieceRead < want) {
+              if (!state.cancelled && expected >= 0 && pieceRead != expected) {
+                failure = "The audio response stopped before all requested bytes arrived."
+              }
+              if (straight || (total > 0L && offset == total)) {
                 finished = true
                 if (total <= 0L) {
                   total = offset
@@ -2086,10 +2350,29 @@ class ShubhuNativeBridge(private val activity: Activity) {
         finalError = state.error
       }
     } finally {
-      DownloadNotifier.update(
-        appContext, safeId, title, state.loaded, state.total, finalStatus, finalError,
-      )
-      releaseDownloadWakeLockIfIdle()
+      if (state.paused) {
+        val file = state.file
+        if (file != null && etag != null && file.length() in 1L until state.total) {
+          runCatching {
+            metadata.writeText(JSONObject().put("video", videoId).put("quality", quality)
+              .put("itag", itag).put("mime", state.mimeType).put("etag", etag)
+              .put("bytes", file.length()).put("total", state.total).toString())
+          }
+        } else {
+          runCatching { file?.delete() }
+        }
+      }
+      try {
+        if (downloads[safeId] === state) {
+          DownloadNotifier.update(
+            appContext, safeId, title, state.loaded, state.total,
+            if (state.paused) "paused" else finalStatus, finalError,
+          )
+        }
+        releaseDownloadWakeLockIfIdle()
+      } finally {
+        state.stopped.countDown()
+      }
     }
   }
 }

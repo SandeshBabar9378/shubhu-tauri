@@ -13,6 +13,7 @@
  */
 
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
+import type { OfflineRepeatMode } from "./offlineQueue";
 import {
   resolveAudioStreamWithFetch,
   type StreamFetch,
@@ -31,6 +32,25 @@ export interface NativeAudioState {
   buffering: boolean;
   rate: number;
   error?: string;
+  localQueue?: boolean;
+  localTrackId?: string;
+  localSleepEnded?: boolean;
+  localTransitionReason?: number;
+  failedLocalIds?: string[];
+}
+
+interface NativeLocalQueueItem {
+  id: string;
+  title: string;
+  artist: string;
+  uri?: string;
+  audio?: () => Promise<{ blob: Blob; key: string; published?: { uri: string; bytes: number } } | null>;
+}
+
+interface NativeQueueOptions {
+  shuffle: boolean;
+  repeat: OfflineRepeatMode;
+  sleep: boolean;
 }
 
 export interface NativeTrackRequest {
@@ -47,6 +67,7 @@ export interface NativeTrackRequest {
   localKey?: string;
   /** Android MediaStore item. Media3 reads this directly via ContentResolver. */
   contentUri?: string;
+  localQueue?: { items: NativeLocalQueueItem[]; selected: string; options: NativeQueueOptions };
 }
 
 export interface NativeAudioCallbacks {
@@ -79,6 +100,11 @@ export interface NativeAudioEngine {
   getAvailableQualityLevels?: () => string[];
   /** True once this session has handed a source URL to the native player. */
   hasLoadedSource: () => boolean;
+  supportsLocalBlobs: () => boolean;
+  ownsLocalQueue: () => boolean;
+  setLocalQueueOptions: (options: NativeQueueOptions) => void;
+  stepLocalQueue: (next: boolean) => boolean;
+  orderLocalQueue: (ids: string[]) => void;
   /** Pull the native state immediately (used after returning to foreground). */
   syncNow: () => void;
   destroy: () => void;
@@ -93,6 +119,7 @@ interface NativeBridgeResult {
   streamUrl?: string;
   mimeType?: string;
   localUrl?: string;
+  verified?: boolean;
 }
 
 /** JavaScript interface injected by MainActivity in the Android shell. */
@@ -106,6 +133,12 @@ interface ShubhuNativeBridge {
   getState(): string;
   resolveStream(videoId: string, quality: string): string;
   uploadLocalAudio(trackId: string, offset: number, base64Chunk: string, last: boolean): string;
+  lookupLocalAudio?(key: string, size: number): string;
+  verifyPublicDownload?(uri: string, bytes: number): string;
+  setLocalQueue?(items: string, selected: string, start: number, shuffle: boolean, repeat: string, sleep: boolean): string;
+  setLocalQueueOptions?(shuffle: boolean, repeat: string, sleep: boolean): string;
+  stepLocalQueue?(next: boolean): string;
+  orderLocalQueue?(ids: string): string;
   selfTest?(videoId: string, quality: string): string;
 }
 
@@ -295,6 +328,7 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
   let lastStateAt = 0;
   let endedFired = false;
   let lastNotifiedError: string | null = null;
+  let localQueue = false;
 
   const mediaActionHandler = (action: string) => {
     if (disposed) return;
@@ -371,6 +405,7 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
 
   function applyState(state: NativeAudioState): void {
     if (disposed || !state) return;
+    localQueue = state.localQueue === true;
     const t = Number(state.currentTime);
     if (Number.isFinite(t) && t >= 0) currentTimeCache = t;
     const d = Number(state.duration);
@@ -398,8 +433,9 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
 
     callbacks.onState?.({ ...state, isPlaying: playing });
 
-    if (state.status !== "ended") endedFired = false;
-    if (state.status === "ended" && !endedFired) {
+    const ended = state.status === "ended" || state.localSleepEnded === true;
+    if (!ended) endedFired = false;
+    if (ended && !endedFired) {
       endedFired = true;
       callbacks.onEnded?.();
     }
@@ -459,6 +495,7 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
     hasSource = true;
     sourceRequest = request;
     endedFired = false;
+    localQueue = false;
     lastNotifiedError = null;
     const start = Math.max(0, Number(request.startSeconds) || 0);
     currentTimeCache = start;
@@ -476,6 +513,48 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
       }
 
       const bridge = getBridge();
+      if (request.localQueue && bridge?.setLocalQueue) {
+        const { items, selected, options } = request.localQueue;
+        const prepared = [];
+        for (const item of items) {
+          if (disposed || gen !== generation) return;
+          let uri = item.uri;
+          if (!uri && item.audio) {
+            try {
+              const record = await item.audio();
+              if (disposed || gen !== generation) return;
+              if (record) {
+                const published = record.published;
+                const result = published && bridge.verifyPublicDownload?.(published.uri, published.bytes);
+                if (published && result && parseBridgeResult(result).verified) {
+                  uri = published.uri;
+                } else {
+                  const existing = bridge.lookupLocalAudio?.(record.key, record.blob.size);
+                  uri = (existing && parseBridgeResult(existing).localUrl) ||
+                    await uploadLocalBlob(bridge, record.key, record.blob);
+                }
+              }
+            } catch (error) {
+              console.warn("[NativeAudio] Could not stage offline track", item.id, errorMessage(error));
+            }
+          }
+          if (uri) prepared.push({ id: item.id, uri, title: item.title, artist: item.artist });
+        }
+        if (disposed || gen !== generation) return;
+        if (prepared.some(item => item.id === selected)) {
+          const result = parseBridgeResult(bridge.setLocalQueue(JSON.stringify(prepared), selected, start, options.shuffle, options.repeat, options.sleep));
+          if (result.ok && result.state) {
+            const state = playIntent ? await callApi<NativeAudioState>("play") : result.state;
+            if (disposed || gen !== generation) return;
+            startPolling();
+            applyState(state);
+            return;
+          }
+        }
+      }
+      if (request.localBlob && !request.contentUri && !bridge?.uploadLocalAudio) {
+        throw new Error("The Android offline audio bridge is unavailable.");
+      }
       const streamUrl = request.contentUri ??
         (request.localBlob && request.localKey && bridge
           ? await uploadLocalBlob(bridge, request.localKey, request.localBlob)
@@ -502,6 +581,35 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
 
       startPolling();
       applyState(state);
+    });
+  }
+
+  function setLocalQueueOptions(options: NativeQueueOptions): void {
+    const gen = generation;
+    enqueue("local_queue_options", gen, async () => {
+      const raw = getBridge()?.setLocalQueueOptions?.(options.shuffle, options.repeat, options.sleep);
+      const state = raw && parseBridgeResult(raw).state;
+      if (state && gen === generation) applyState(state);
+    });
+  }
+
+  function stepLocalQueue(next: boolean): boolean {
+    if (!localQueue) return false;
+    const gen = generation;
+    enqueue("local_queue_step", gen, async () => {
+      const raw = getBridge()?.stepLocalQueue?.(next);
+      const state = raw && parseBridgeResult(raw).state;
+      if (state && gen === generation) applyState(state);
+    });
+    return true;
+  }
+
+  function orderLocalQueue(ids: string[]): void {
+    const gen = generation;
+    enqueue("local_queue_order", gen, async () => {
+      const raw = getBridge()?.orderLocalQueue?.(JSON.stringify(ids));
+      const state = raw && parseBridgeResult(raw).state;
+      if (state && gen === generation) applyState(state);
     });
   }
 
@@ -635,6 +743,11 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
     },
     getAvailableQualityLevels: () => [],
     hasLoadedSource: () => hasSource,
+    supportsLocalBlobs: () => typeof getBridge()?.uploadLocalAudio === "function",
+    ownsLocalQueue: () => localQueue,
+    setLocalQueueOptions,
+    stepLocalQueue,
+    orderLocalQueue,
     syncNow,
     destroy: () => {
       disposed = true;
