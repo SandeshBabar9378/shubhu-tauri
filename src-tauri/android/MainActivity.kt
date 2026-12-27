@@ -293,6 +293,14 @@ object YtResolver {
   // InnerTubeX (the extraction library OpenTune uses) with a BotGuard PO token
   // minted in a WebView. YouTube caps token-less links after ~1 MB of audio;
   // a PO token removes that cap, so full songs stream and download.
+  @Volatile private var appContextRef: Context? = null
+  private var ktorClient: HttpClient? = null
+  @Volatile private var ytStreams: YouTubeStreams? = null
+
+  fun init(context: Context) {
+    appContextRef = context.applicationContext
+  }
+
   @Synchronized
   private fun ensureStreams(): YouTubeStreams? {
     ytStreams?.let { return it }
