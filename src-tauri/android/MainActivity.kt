@@ -1561,29 +1561,43 @@ class ShubhuNativeBridge(private val activity: Activity) {
   // publisher so they also land in Music/Shubhu/Downloads.
 
   @JavascriptInterface
-  fun beginPublicPublish(jobId: String?, title: String?, mimeType: String?): String = try {
-    val id = safeJobId(jobId)
-    if (id.isEmpty() || id.length > 120) return fail("Invalid publish job id")
-    publishJobs.remove(id)?.file?.let { runCatching { it.delete() } }
-    val dir = File(appContext.cacheDir, "public-publish").apply { mkdirs() }
-    val file = File(dir, "$id.part")
-    runCatching { file.delete() }
-    if (!file.createNewFile()) return fail("Could not create the publish file")
-    publishJobs[id] = PublishJob(file, title?.trim().orEmpty().ifEmpty { "Song" }, mimeType)
-    JSONObject().put("ok", true).toString()
-  } catch (t: Throwable) {
-    fail(t.message ?: "Could not start public publishing")
+  fun beginPublicPublish(jobId: String?, title: String?, mimeType: String?): String {
+    return try {
+      val id = safeJobId(jobId)
+      if (id.isEmpty() || id.length > 120) {
+        fail("Invalid publish job id")
+      } else {
+        publishJobs.remove(id)?.file?.let { runCatching { it.delete() } }
+        val dir = File(appContext.cacheDir, "public-publish").apply { mkdirs() }
+        val file = File(dir, "$id.part")
+        runCatching { file.delete() }
+        if (!file.createNewFile()) {
+          fail("Could not create the publish file")
+        } else {
+          publishJobs[id] = PublishJob(file, title?.trim().orEmpty().ifEmpty { "Song" }, mimeType)
+          JSONObject().put("ok", true).toString()
+        }
+      }
+    } catch (t: Throwable) {
+      fail(t.message ?: "Could not start public publishing")
+    }
   }
 
   @JavascriptInterface
-  fun appendPublicPublishChunk(jobId: String?, base64Chunk: String?): String = try {
-    val id = safeJobId(jobId)
-    val job = publishJobs[id] ?: return fail("Unknown publish job")
-    val bytes = Base64.decode(base64Chunk ?: "", Base64.DEFAULT)
-    java.io.FileOutputStream(job.file, true).use { it.write(bytes) }
-    JSONObject().put("ok", true).put("bytes", job.file.length()).toString()
-  } catch (t: Throwable) {
-    fail(t.message ?: "Could not write the publish chunk")
+  fun appendPublicPublishChunk(jobId: String?, base64Chunk: String?): String {
+    return try {
+      val id = safeJobId(jobId)
+      val job = publishJobs[id]
+      if (job == null) {
+        fail("Unknown publish job")
+      } else {
+        val bytes = Base64.decode(base64Chunk ?: "", Base64.DEFAULT)
+        java.io.FileOutputStream(job.file, true).use { it.write(bytes) }
+        JSONObject().put("ok", true).put("bytes", job.file.length()).toString()
+      }
+    } catch (t: Throwable) {
+      fail(t.message ?: "Could not write the publish chunk")
+    }
   }
 
   @JavascriptInterface
