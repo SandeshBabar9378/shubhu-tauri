@@ -9,8 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -23,6 +25,7 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
@@ -250,7 +253,10 @@ object ShubhuAudioAccess {
       publishStatus(ctx, snap)
       scanAndNotify(ctx)
     } else if (snap.status == STATUS_NOT_REQUESTED && !snap.explanationShown) {
-      showExplanationDialog(activity)
+      // First launch: ask with Android's own runtime permission dialog. The
+      // answer is stored, so later launches never pop the dialog again.
+      prefs(ctx).edit().putBoolean(KEY_EXPLANATION_SHOWN, true).apply()
+      launchSystemPermissionFromMain(activity)
     } else {
       publishStatus(ctx, snap)
     }
@@ -574,9 +580,9 @@ object ShubhuAudioAccess {
         .put("available", snap.granted)
         .put("lastScanAt", ShubhuAudioScanner.lastScanAt())
         .put("lastCount", if (snap.granted) ShubhuAudioScanner.lastCount() else 0))
-      .put("rootFolder", "Music/Shubhu")
-      .put("androidFolder", "Internal storage/Music/Shubhu")
-      .put("downloadsFolder", "Internal storage/Music/Shubhu/Downloads")
+      .put("rootFolder", ShubhuPublicDownloads.ROOT)
+      .put("androidFolder", "Internal Storage/${ShubhuPublicDownloads.ROOT}")
+      .put("downloadsFolder", ShubhuPublicDownloads.downloadsFolderLabel())
     val publicStorage = try {
       JSONObject(ShubhuPublicStorage.status(ctx))
     } catch (t: Throwable) {
@@ -820,7 +826,10 @@ object ShubhuAudioScanner {
  */
 object ShubhuPublicDownloads {
   private const val TAG = "ShubhuDownloads"
-  private const val ROOT = "Music/Shubhu"
+  const val ROOT = "Music/Shubhu"
+
+  /** Shown in Settings; built from the same folder the publisher writes to. */
+  fun downloadsFolderLabel(): String = "Internal Storage/$ROOT/Downloads"
 
   fun publishDownload(ctx: Context, title: String, source: File, mimeType: String?): JSONObject {
     val safeTitle = ShubhuPublicStorage.sanitizeFolderName(title.trim(), "Song")
@@ -834,9 +843,6 @@ object ShubhuPublicDownloads {
     rawMimeType: String?,
     relativeFolder: String,
   ): JSONObject {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      return errorJson("unsupported_api", "Public downloads are supported on Android 10 and newer.")
-    }
     if (!source.exists() || source.length() < 1L) {
       return errorJson("missing_source", "The downloaded audio file is not available.")
     }
@@ -846,6 +852,9 @@ object ShubhuPublicDownloads {
     val mime = normalizeMime(rawMimeType)
     val ext = ShubhuPublicStorage.extensionForAudioMimeType(mime).ifEmpty { "m4a" }
     val folder = buildRelativePath(relativeFolder)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      return publishLegacy(ctx, cleanTitle, safeName, mime, ext, folder, source)
+    }
     val resolver = app.contentResolver
     val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     val bytes = source.length()
@@ -901,20 +910,128 @@ object ShubhuPublicDownloads {
         runCatching { resolver.delete(uri, null, null) }
         throw t
       }
-      val publicPath = "Internal storage/$folder$displayName"
+      // Verify the stored entry: the real MediaStore row, its size and its
+      // actual location. Never report success from the request values alone.
+      val stored = verifyStored(resolver, uri)
+      if (stored == null || stored.optLong("size", -1L) != bytes) {
+        runCatching { resolver.delete(uri, null, null) }
+        Log.w(TAG, "public audio verify failed uri=$uri expected=$bytes got=${stored?.optLong("size", -1L)}")
+        return errorJson("verify_failed", "The public copy could not be verified in Music/Shubhu/Downloads.")
+      }
+      val actualName = stored.optString("displayName", displayName).ifBlank { displayName }
+      val actualFolder = stored.optString("relativePath", folder).let { if (it.endsWith("/")) it else "$it/" }
+      val publicPath = "Internal Storage/$actualFolder$actualName"
       Log.i(TAG, "saved public audio path=$publicPath bytes=$bytes uri=$uri")
       return JSONObject()
         .put("ok", true)
         .put("existing", false)
+        .put("verified", true)
         .put("uri", uri.toString())
-        .put("relativePath", folder)
-        .put("displayName", displayName)
+        .put("relativePath", actualFolder)
+        .put("displayName", actualName)
         .put("publicPath", publicPath)
         .put("bytes", bytes)
         .put("mimeType", mime)
     } catch (t: Throwable) {
       Log.w(TAG, "public audio save failed: ${t.javaClass.simpleName}: ${t.message}")
       return errorJson("publish_failed", t.message ?: "Could not save the song in public storage.")
+    }
+  }
+
+  /**
+   * Android 8/9 only: direct shared-storage write into Music/Shubhu/... with
+   * WRITE_EXTERNAL_STORAGE. Folders are created on demand, existing files are
+   * never overwritten and the written size is verified before reporting ok.
+   */
+  private fun publishLegacy(
+    ctx: Context,
+    cleanTitle: String,
+    safeName: String,
+    mime: String,
+    ext: String,
+    folder: String,
+    source: File,
+  ): JSONObject {
+    val perm = Manifest.permission.WRITE_EXTERNAL_STORAGE
+    if (ContextCompat.checkSelfPermission(ctx.applicationContext, perm) != PackageManager.PERMISSION_GRANTED) {
+      return errorJson("permission_denied", "Storage permission is not granted.")
+    }
+    return try {
+      @Suppress("DEPRECATION")
+      val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+      val dir = File(musicDir, folder.removePrefix("Music/"))
+      if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+        return errorJson("publish_failed", "Could not create Music/Shubhu/Downloads.")
+      }
+      val bytes = source.length()
+      var displayName = "$safeName.$ext"
+      var suffix = 2
+      var dest = File(dir, displayName)
+      while (dest.exists()) {
+        if (dest.length() == bytes) {
+          return JSONObject()
+            .put("ok", true)
+            .put("existing", true)
+            .put("verified", true)
+            .put("uri", Uri.fromFile(dest).toString())
+            .put("relativePath", folder)
+            .put("displayName", displayName)
+            .put("publicPath", "Internal Storage/$folder$displayName")
+            .put("bytes", bytes)
+            .put("mimeType", mime)
+        }
+        if (suffix > 999) return errorJson("name_conflict", "Could not find a free file name in public Downloads.")
+        displayName = "$safeName ($suffix).$ext"
+        dest = File(dir, displayName)
+        suffix += 1
+      }
+      source.inputStream().use { input ->
+        FileOutputStream(dest).use { out -> input.copyTo(out) }
+      }
+      if (!dest.exists() || dest.length() != bytes) {
+        runCatching { dest.delete() }
+        return errorJson("verify_failed", "The public copy could not be verified in Music/Shubhu/Downloads.")
+      }
+      runCatching { MediaScannerConnection.scanFile(ctx.applicationContext, arrayOf(dest.absolutePath), arrayOf(mime), null) }
+      val publicPath = "Internal Storage/$folder$displayName"
+      Log.i(TAG, "saved legacy public audio path=$publicPath bytes=$bytes")
+      return JSONObject()
+        .put("ok", true)
+        .put("existing", false)
+        .put("verified", true)
+        .put("uri", Uri.fromFile(dest).toString())
+        .put("relativePath", folder)
+        .put("displayName", displayName)
+        .put("publicPath", publicPath)
+        .put("bytes", bytes)
+        .put("mimeType", mime)
+    } catch (t: Throwable) {
+      Log.w(TAG, "legacy public audio save failed: ${t.javaClass.simpleName}: ${t.message}")
+      return errorJson("publish_failed", t.message ?: "Could not save the song in public storage.")
+    }
+  }
+
+  private fun verifyStored(
+    resolver: android.content.ContentResolver,
+    uri: Uri,
+  ): JSONObject? {
+    return try {
+      val projection = arrayOf(
+        MediaStore.Audio.Media._ID,
+        MediaStore.Audio.Media.SIZE,
+        MediaStore.Audio.Media.DISPLAY_NAME,
+        MediaStore.Audio.Media.RELATIVE_PATH,
+      )
+      resolver.query(uri, projection, null, null, null)?.use { c ->
+        if (!c.moveToFirst()) return null
+        JSONObject()
+          .put("id", c.getLong(0))
+          .put("size", if (c.isNull(1)) -1L else c.getLong(1))
+          .put("displayName", c.getString(2) ?: "")
+          .put("relativePath", c.getString(3) ?: "")
+      }
+    } catch (_: Throwable) {
+      null
     }
   }
 
@@ -990,4 +1107,224 @@ object ShubhuPublicDownloads {
       .put("ok", false)
       .put("errorCode", code)
       .put("error", message)
+}
+
+/**
+ * Download publishing permission helper.
+ *
+ * Android 10+ (API 29+) publishes app-created audio through MediaStore without
+ * any storage permission, so downloads never ask for one. Android 8/9 (API
+ * 26-28) write into public Music/Shubhu/Downloads and need
+ * WRITE_EXTERNAL_STORAGE, requested only when the user starts a download.
+ */
+object ShubhuDownloadAccess {
+  private const val TAG = "ShubhuDownloadPerm"
+  private const val PREFS = "shubhu_download_permission"
+  private const val KEY_REQUESTED = "requested"
+  private const val KEY_PERMANENT = "permanently_denied"
+
+  const val STATUS_GRANTED = "granted"
+  const val STATUS_REQUESTING = "requesting"
+  const val STATUS_DENIED = "denied"
+  const val STATUS_PERMANENTLY_DENIED = "permanently_denied"
+  const val STATUS_NOT_REQUESTED = "not_requested"
+
+  private val main = Handler(Looper.getMainLooper())
+  @Volatile private var webViewRef: WeakReference<WebView>? = null
+  @Volatile private var launcher: ActivityResultLauncher<String>? = null
+  @Volatile private var requesting = false
+
+  fun required(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+
+  fun permission(): String = Manifest.permission.WRITE_EXTERNAL_STORAGE
+
+  fun registerLauncher(activityResultLauncher: ActivityResultLauncher<String>) {
+    launcher = activityResultLauncher
+  }
+
+  fun attachWebView(webView: WebView) {
+    webViewRef = WeakReference(webView)
+  }
+
+  private fun prefs(ctx: Context) =
+    ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+  private fun isGranted(ctx: Context): Boolean =
+    !required() ||
+      ContextCompat.checkSelfPermission(ctx.applicationContext, permission()) ==
+        PackageManager.PERMISSION_GRANTED
+
+  private fun messageFor(status: String): String = when (status) {
+    STATUS_GRANTED -> "Downloads are saved to Music/Shubhu/Downloads."
+    STATUS_REQUESTING -> "Waiting for Android's storage permission result."
+    STATUS_DENIED -> "Storage permission was denied. Downloads stay inside the app."
+    STATUS_PERMANENTLY_DENIED ->
+      "Storage permission is blocked. Allow it in Android Settings to save downloads to Music/Shubhu/Downloads."
+    else -> "Storage permission is needed to save downloads to Music/Shubhu/Downloads."
+  }
+
+  private fun statusJson(activity: Activity?, ctx: Context): JSONObject {
+    val app = ctx.applicationContext
+    val p = prefs(app)
+    val need = required()
+    val perm = permission()
+    val granted = isGranted(app)
+    val requested = p.getBoolean(KEY_REQUESTED, false)
+    val permanent = p.getBoolean(KEY_PERMANENT, false)
+    val rationale = if (need && !granted && activity != null) {
+      runCatching { ActivityCompat.shouldShowRequestPermissionRationale(activity, perm) }
+        .getOrDefault(false)
+    } else {
+      false
+    }
+    val status: String = when {
+      !need || granted -> STATUS_GRANTED
+      requesting -> STATUS_REQUESTING
+      permanent -> STATUS_PERMANENTLY_DENIED
+      !requested -> STATUS_NOT_REQUESTED
+      rationale -> STATUS_DENIED
+      else -> STATUS_PERMANENTLY_DENIED
+    }
+    if (granted && need && (permanent || p.getString("last_status", null) != STATUS_GRANTED)) {
+      p.edit().putBoolean(KEY_PERMANENT, false).putString("last_status", STATUS_GRANTED).apply()
+    }
+    if (p.getString("last_status", null) != status) {
+      p.edit().putString("last_status", status).apply()
+    }
+    return JSONObject()
+      .put("ok", true)
+      .put("sdk", Build.VERSION.SDK_INT)
+      .put("required", need)
+      .put("granted", granted)
+      .put("permission", if (need) perm else "")
+      .put("status", status)
+      .put("canRequest", need && !granted && status != STATUS_PERMANENTLY_DENIED)
+      .put("canOpenSettings", need && !granted)
+      .put("folder", ShubhuPublicDownloads.downloadsFolderLabel())
+      .put("message", messageFor(status))
+  }
+
+  private fun notifyJs(json: JSONObject) {
+    val wv = webViewRef?.get() ?: return
+    val quoted = JSONObject.quote(json.toString())
+    main.post {
+      runCatching {
+        wv.evaluateJavascript(
+          "window.__shubhuDownloadPermission && window.__shubhuDownloadPermission($quoted)",
+          null,
+        )
+      }
+    }
+  }
+
+  fun statusFromBridge(activity: Activity): String {
+    val json = statusJson(activity, activity.applicationContext)
+    notifyJs(json)
+    return json.toString()
+  }
+
+  fun onResume(activity: Activity) {
+    if (activity.isFinishing || activity.isDestroyed) return
+    notifyJs(statusJson(activity, activity.applicationContext))
+  }
+
+  fun requestFromBridge(activity: Activity): String {
+    val ctx = activity.applicationContext
+    val current = statusJson(activity, ctx)
+    if (!required() || isGranted(ctx)) {
+      notifyJs(current)
+      return current.toString()
+    }
+    val status = current.optString("status")
+    if (status == STATUS_PERMANENTLY_DENIED) {
+      notifyJs(current)
+      showSettingsDialog(activity)
+      return current.toString()
+    }
+    if (requesting) return current.toString()
+
+    requesting = true
+    prefs(ctx).edit().putBoolean(KEY_REQUESTED, true).apply()
+    val pending = statusJson(activity, ctx)
+    notifyJs(pending)
+    main.post {
+      if (activity.isFinishing || activity.isDestroyed) {
+        requesting = false
+        return@post
+      }
+      if (isGranted(ctx)) {
+        requesting = false
+        notifyJs(statusJson(activity, ctx))
+        return@post
+      }
+      val resultLauncher = launcher
+      if (resultLauncher == null) {
+        requesting = false
+        Log.w(TAG, "download permission launcher is not registered")
+        notifyJs(statusJson(activity, ctx))
+        return@post
+      }
+      try {
+        Log.i(TAG, "requesting Android runtime permission=${permission()} sdk=${Build.VERSION.SDK_INT}")
+        resultLauncher.launch(permission())
+      } catch (t: Throwable) {
+        requesting = false
+        Log.w(TAG, "download permission request failed: ${t.message}")
+        notifyJs(statusJson(activity, ctx))
+      }
+    }
+    return pending.toString()
+  }
+
+  fun onPermissionResult(activity: Activity, granted: Boolean) {
+    requesting = false
+    val ctx = activity.applicationContext
+    val actual = isGranted(ctx)
+    val p = prefs(ctx)
+    if (actual) {
+      p.edit().putBoolean(KEY_REQUESTED, true).putBoolean(KEY_PERMANENT, false).apply()
+      Log.i(TAG, "download permission granted")
+      notifyJs(statusJson(activity, ctx))
+      return
+    }
+    val rationale = runCatching {
+      ActivityCompat.shouldShowRequestPermissionRationale(activity, permission())
+    }.getOrDefault(false)
+    val permanent = !rationale
+    p.edit().putBoolean(KEY_REQUESTED, true).putBoolean(KEY_PERMANENT, permanent).apply()
+    Log.i(TAG, "download permission denied rationale=$rationale permanent=$permanent")
+    notifyJs(statusJson(activity, ctx))
+    if (permanent) showSettingsDialog(activity)
+  }
+
+  private fun showSettingsDialog(activity: Activity) {
+    main.post {
+      if (activity.isFinishing || activity.isDestroyed) return@post
+      try {
+        AlertDialog.Builder(activity)
+          .setTitle("Storage access is off")
+          .setMessage(
+            "Android no longer shows the storage permission dialog. Open Settings and allow " +
+              "storage for Shubhu to save downloads to Music/Shubhu/Downloads.",
+          )
+          .setPositiveButton("Open settings") { _, _ -> openAppSettings(activity) }
+          .setNegativeButton("Cancel", null)
+          .show()
+      } catch (t: Throwable) {
+        Log.w(TAG, "could not show download settings dialog: ${t.message}")
+      }
+    }
+  }
+
+  private fun openAppSettings(activity: Activity) {
+    try {
+      val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.parse("package:${activity.packageName}")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      activity.startActivity(intent)
+    } catch (t: Throwable) {
+      Log.w(TAG, "could not open app settings: ${t.message}")
+    }
+  }
 }

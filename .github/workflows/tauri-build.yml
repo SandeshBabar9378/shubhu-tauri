@@ -95,8 +95,10 @@ jobs:
           # Audio access is version-aware:
           #   Android 10-12 (API 29-32): READ_EXTERNAL_STORAGE
           #   Android 13+   (API 33+):   READ_MEDIA_AUDIO
-          # No WRITE_EXTERNAL_STORAGE, no image/video media permissions and no
-          # MANAGE_EXTERNAL_STORAGE are declared or requested.
+          # WRITE_EXTERNAL_STORAGE is declared only for Android 8/9 (API <= 28),
+          # where public Music writes need it; Android 10+ publishes through
+          # MediaStore without storage permission. No image/video media
+          # permissions and no MANAGE_EXTERNAL_STORAGE are declared or requested.
           text = re.sub(
               r'\s*<uses-permission[^>]*android:name="android\.permission\.(READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_AUDIO|READ_MEDIA_IMAGES|READ_MEDIA_VIDEO)"[^>]*/>',
               "",
@@ -105,6 +107,10 @@ jobs:
           audio_perms = [
               '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
               '    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
+              # Android 8/9 only need write access to publish downloads into
+              # public Music/Shubhu/Downloads. Android 10+ uses MediaStore and
+              # asks for no storage permission.
+              '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
           ]
           text = text.replace(
               "<application",

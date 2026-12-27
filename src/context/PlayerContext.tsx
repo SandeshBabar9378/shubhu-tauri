@@ -51,6 +51,7 @@ import {
 } from "@/lib/crossfade";
 import { isValidVideoId } from "@/lib/videoId";
 import { getTrackContentUri, isLocalTrack, isLocalTrackId } from "@/lib/localMusic";
+import { ensureDownloadPermission } from "@/lib/downloadPermission";
 import { resolveAssetUrl } from "@/lib/offlineRuntime";
 import {
   createNativeAudioEngine,
@@ -3766,6 +3767,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         batchId: "mobile-only",
       };
     }
+    // Android 8/9 only: ask for storage permission when a download starts.
+    // Android 10+ publishes through MediaStore and never asks here.
+    const permission = await ensureDownloadPermission();
+    if (!permission.ok) {
+      return {
+        added: [],
+        duplicates: [],
+        unavailable: tracks.map((track) => track.id),
+        batchId: "permission-denied",
+      };
+    }
     if (group) {
       await downloadCollections.registerGroup(group, tracks);
     }
@@ -3778,6 +3790,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     if (!resolveTrackDownloadSource(track)) {
       return { ok: false, error: "This song has no playable audio source to download." };
+    }
+    const permission = await ensureDownloadPermission();
+    if (!permission.ok) {
+      return { ok: false, error: permission.error || "Storage permission not granted." };
     }
     if (group) {
       await downloadCollections.registerGroup(group, [track]);

@@ -328,6 +328,11 @@ interface NativeDownloadBridge {
   readDownloadChunk(jobId: string, offset: number, length: number): string;
   finishDownload(jobId: string): string;
   cancelDownload(jobId: string): string;
+  /** Public storage publishing of bytes downloaded by the web layer. */
+  beginPublicPublish?(jobId: string, title: string, mimeType: string): string;
+  appendPublicPublishChunk?(jobId: string, base64Chunk: string): string;
+  finishPublicPublish?(jobId: string): string;
+  cancelPublicPublish?(jobId: string): string;
 }
 
 interface NativeDownloadState {
@@ -340,6 +345,9 @@ interface NativeDownloadState {
   data?: string;
   eof?: boolean;
   public?: { ok?: boolean; publicPath?: string; uri?: string; bytes?: number };
+  uri?: string;
+  publicPath?: string;
+  bytes?: number;
 }
 
 function finishNativeDownload(bridge: NativeDownloadBridge, id: string, received: number): DownloadPublicStorage {
@@ -422,6 +430,60 @@ function base64ToBytes(input: string): Uint8Array {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const step = 0x2000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Sends bytes the web layer already fetched to the native MediaStore
+ * publisher, so direct-URL downloads also land in Music/Shubhu/Downloads.
+ * Only "published" is returned when the native side verified the stored URL,
+ * file size and location.
+ */
+async function publishViaNativeBridge(opts: {
+  bridge: NativeDownloadBridge;
+  jobId: string;
+  title: string;
+  mimeType: string;
+  chunks: Uint8Array[];
+  received: number;
+}): Promise<DownloadPublicStorage> {
+  const { bridge, jobId, title, mimeType, chunks, received } = opts;
+  if (
+    typeof bridge.beginPublicPublish !== "function" ||
+    typeof bridge.appendPublicPublishChunk !== "function" ||
+    typeof bridge.finishPublicPublish !== "function"
+  ) {
+    return { status: "app-only" };
+  }
+  try {
+    const begun = parseNativeJson(bridge.beginPublicPublish(jobId, title, mimeType));
+    if (!begun.ok) return { status: "failed" };
+    for (const chunk of chunks) {
+      if (!chunk || chunk.byteLength === 0) continue;
+      const appended = parseNativeJson(bridge.appendPublicPublishChunk(jobId, bytesToBase64(chunk)));
+      if (!appended.ok) {
+        try { bridge.cancelPublicPublish?.(jobId); } catch { /* bridge closed */ }
+        return { status: "failed" };
+      }
+    }
+    const done = parseNativeJson(bridge.finishPublicPublish(jobId));
+    const mediaUri = typeof done.uri === "string" &&
+      (done.uri.startsWith("content://media/") || done.uri.startsWith("file://"));
+    if (done.ok && done.publicPath && done.bytes === received && mediaUri) {
+      return { status: "published", path: done.publicPath };
+    }
+  } catch {
+    try { bridge.cancelPublicPublish?.(jobId); } catch { /* bridge closed */ }
+  }
+  return { status: "failed" };
 }
 
 const NATIVE_CHUNK_BYTES = 512 * 1024;
@@ -1165,7 +1227,16 @@ class DownloadManager {
       if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
       const publicStorage = nativeDone && nativeBridge
         ? finishNativeDownload(nativeBridge, job.id, received)
-        : androidBridge ? { status: "app-only" as const } : undefined;
+        : androidBridge
+          ? await publishViaNativeBridge({
+              bridge: androidBridge,
+              jobId: job.id,
+              title: job.title,
+              mimeType: contentType || source.mimeType,
+              chunks,
+              received,
+            })
+          : undefined;
       if (nativeDone) nativeNeedsCleanup = false;
       job.publicStorage = publicStorage;
       if (publicStorage) {

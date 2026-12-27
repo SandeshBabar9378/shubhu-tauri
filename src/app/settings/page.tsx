@@ -78,6 +78,11 @@ import {
 } from "@/hooks/useSwipeDirection";
 import { useHomeMode } from "@/hooks/useHomeMode";
 import { useFeedbackSound } from "@/hooks/useFeedbackSound";
+import {
+  downloadLocationLabel,
+  refreshDownloadPermission,
+  useDownloadPermissionSnapshot,
+} from "@/lib/downloadPermission";
 import { usePodcastsEnabled } from "@/hooks/usePodcastsEnabled";
 import { useRadioEnabled, useRadioSearchEnabled } from "@/hooks/useRadioEnabled";
 import {
@@ -793,6 +798,8 @@ export default function SettingsPage() {
   const [activeSection, setActiveSection] = useState("install");
   // Advanced settings stay hidden until the avatar gets 7 quick taps.
   const [advUnlocked, setAdvUnlocked] = useState(false);
+  const downloadPermission = useDownloadPermissionSnapshot();
+  const downloadLocation = downloadLocationLabel(downloadPermission);
   const [scanStatus, setScanStatus] = useState("Ready");
   const [permissionStatus, setPermissionStatus] = useState("Not requested");
   const [hasAudioPermission, setHasAudioPermission] = useState(false);
@@ -804,6 +811,21 @@ export default function SettingsPage() {
   // Ignore scroll-spy updates while a chip jump is still animating.
   const scrollJumpUntil = useRef(0);
   const mobileNavRef = useRef<HTMLElement | null>(null);
+
+  // Read-only Downloads row: keep the path / permission status fresh, also
+  // after returning from Android App Settings.
+  useEffect(() => {
+    refreshDownloadPermission();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshDownloadPermission();
+    };
+    window.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      window.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, []);
 
   // Restore the saved unlock + toggle state after mount (localStorage only).
   useEffect(() => {
@@ -1380,6 +1402,21 @@ export default function SettingsPage() {
                   </div>
                 </section>
 
+                {/* Downloads */}
+                <section id="downloads" className="shubhu-og-set-card scroll-mt-[96px]">
+                  <div className="shubhu-og-set-cardhead">
+                    <h2>Downloads</h2>
+                  </div>
+                  <div className="shubhu-og-set-rows shubhu-og-set-rows-flat">
+                    <div className="shubhu-og-set-row">
+                      <span className="shubhu-og-set-label">Download location</span>
+                      <span className="shubhu-og-set-muted" style={{ textAlign: "right" }}>
+                        {downloadLocation}
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
                 {/* Advanced (hidden until 7 taps on the header avatar) */}
                 {advUnlocked && (
                   <section id="advanced" className="shubhu-og-set-card shubhu-og-adv-in scroll-mt-[96px]">
@@ -1851,6 +1888,18 @@ export default function SettingsPage() {
                       </button>
                     );
                   })}
+                </div>
+              </SectionCard>
+
+              {/* Downloads */}
+              <SectionCard
+                id="downloads"
+                icon={<Download className="h-5 w-5" />}
+                title="Downloads"
+              >
+                <div>
+                  <h3 className="text-sm font-medium text-neutral-300">Download location</h3>
+                  <p className="mt-1 break-words text-xs text-neutral-500">{downloadLocation}</p>
                 </div>
               </SectionCard>
 

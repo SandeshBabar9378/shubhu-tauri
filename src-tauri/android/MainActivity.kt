@@ -86,6 +86,13 @@ class MainActivity : TauriActivity() {
     ShubhuAudioAccess.onPermissionResult(this, granted)
   }
 
+  // Only used on Android 8/9, where public Music writes need WRITE_EXTERNAL_STORAGE.
+  private val downloadPermissionLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    ShubhuDownloadAccess.onPermissionResult(this, granted)
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     shubhuWebView = webView
@@ -95,6 +102,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(ShubhuNativeBridge(this), "ShubhuNative")
     ShubhuPublicStorage.attachWebView(webView)
     ShubhuAudioAccess.attachWebView(webView)
+    ShubhuDownloadAccess.attachWebView(webView)
     Log.i(NATIVE_TAG, "onWebViewCreate: ShubhuNative bridge attached")
   }
 
@@ -124,6 +132,7 @@ class MainActivity : TauriActivity() {
     // granting/revoking it in Android Settings).
     Handler(Looper.getMainLooper()).post {
       if (!isFinishing && !isDestroyed) ShubhuAudioAccess.onResume(this)
+      if (!isFinishing && !isDestroyed) ShubhuDownloadAccess.onResume(this)
     }
   }
 
@@ -132,6 +141,7 @@ class MainActivity : TauriActivity() {
     // inspected while debugging the app on a real device.
     WebView.setWebContentsDebuggingEnabled(true)
     ShubhuAudioAccess.registerLauncher(audioPermissionLauncher)
+    ShubhuDownloadAccess.registerLauncher(downloadPermissionLauncher)
     YtResolver.init(applicationContext)
     Thread({ YtResolver.prewarm() }, "shubhu-yt-warm").start()
 
@@ -1275,6 +1285,9 @@ class ShubhuNativeBridge(private val activity: Activity) {
   private val downloadPool = Executors.newFixedThreadPool(2)
   @Volatile private var downloadWakeLock: PowerManager.WakeLock? = null
 
+  private class PublishJob(val file: File, val title: String, val mimeType: String?)
+  private val publishJobs = ConcurrentHashMap<String, PublishJob>()
+
   private fun ok(state: JSONObject): String =
     JSONObject().put("ok", true).put("state", state).toString()
 
@@ -1524,6 +1537,78 @@ class ShubhuNativeBridge(private val activity: Activity) {
     ShubhuPublicStorage.requestFromBridge(activity)
   } catch (t: Throwable) {
     fail(t.message ?: "Could not open the Music folder picker")
+  }
+
+  // ── Download publishing permission (Android 8/9 only asks) ───────────────
+
+  @JavascriptInterface
+  fun getDownloadPermissionStatus(): String = try {
+    ShubhuDownloadAccess.statusFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not read download permission status")
+  }
+
+  @JavascriptInterface
+  fun requestDownloadPermission(): String = try {
+    ShubhuDownloadAccess.requestFromBridge(activity)
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not request download permission")
+  }
+
+  // ── Public publish of bytes the web layer already downloaded ─────────────
+  // Direct-URL sources (not resolved by the native YouTube resolver) arrive in
+  // the web layer first. These chunk calls hand the same bytes to the MediaStore
+  // publisher so they also land in Music/Shubhu/Downloads.
+
+  @JavascriptInterface
+  fun beginPublicPublish(jobId: String?, title: String?, mimeType: String?): String = try {
+    val id = safeJobId(jobId)
+    if (id.isEmpty() || id.length > 120) return fail("Invalid publish job id")
+    publishJobs.remove(id)?.file?.let { runCatching { it.delete() } }
+    val dir = File(appContext.cacheDir, "public-publish").apply { mkdirs() }
+    val file = File(dir, "$id.part")
+    runCatching { file.delete() }
+    if (!file.createNewFile()) return fail("Could not create the publish file")
+    publishJobs[id] = PublishJob(file, title?.trim().orEmpty().ifEmpty { "Song" }, mimeType)
+    JSONObject().put("ok", true).toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not start public publishing")
+  }
+
+  @JavascriptInterface
+  fun appendPublicPublishChunk(jobId: String?, base64Chunk: String?): String = try {
+    val id = safeJobId(jobId)
+    val job = publishJobs[id] ?: return fail("Unknown publish job")
+    val bytes = Base64.decode(base64Chunk ?: "", Base64.DEFAULT)
+    java.io.FileOutputStream(job.file, true).use { it.write(bytes) }
+    JSONObject().put("ok", true).put("bytes", job.file.length()).toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not write the publish chunk")
+  }
+
+  @JavascriptInterface
+  fun finishPublicPublish(jobId: String?): String {
+    val id = safeJobId(jobId)
+    val job = publishJobs.remove(id) ?: return fail("Unknown publish job")
+    return try {
+      val result = ShubhuPublicDownloads.publishDownload(appContext, job.title, job.file, job.mimeType)
+      Log.i(
+        NATIVE_TAG,
+        "finishPublicPublish id=$id ok=${result.optBoolean("ok")} path=${result.optString("publicPath")} error=${result.optString("error")}",
+      )
+      result.toString()
+    } catch (t: Throwable) {
+      fail(t.message ?: "Could not publish the download")
+    } finally {
+      runCatching { job.file.delete() }
+    }
+  }
+
+  @JavascriptInterface
+  fun cancelPublicPublish(jobId: String?): String {
+    val id = safeJobId(jobId)
+    publishJobs.remove(id)?.file?.let { runCatching { it.delete() } }
+    return JSONObject().put("ok", true).toString()
   }
 
   // ── Stream resolution (phone IP) ─────────────────────────────────────────
