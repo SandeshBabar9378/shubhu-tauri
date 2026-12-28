@@ -47,7 +47,7 @@ jobs:
             echo "::error::The Android keystore could not be opened with the configured password and alias."
             exit 1
           fi
-          echo "Android keystore and alias verified. APK verification will check the signing key."
+          echo "Android keystore and alias verified. APK verification will match the APK signer certificate to this release keystore."
 
   android-apk:
     needs: android-signing
@@ -338,13 +338,39 @@ jobs:
 
       - name: Verify APK identity and signature
         shell: bash
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          keystore="$RUNNER_TEMP/shubhu-release.keystore"
+          keystore_sha="$(
+            keytool -exportcert \
+              -alias "$ANDROID_KEY_ALIAS" \
+              -keystore "$keystore" \
+              -storepass:env ANDROID_STORE_PASSWORD 2>/dev/null \
+              | sha256sum | awk '{print tolower($1)}'
+          )"
+          if [[ ! "$keystore_sha" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not compute the release keystore certificate fingerprint."
+            exit 1
+          fi
           shopt -s globstar nullglob
           apks=(src-tauri/gen/android/app/build/outputs/apk/**/*.apk)
           (( ${#apks[@]} > 0 ))
           for apk in "${apks[@]}"; do
             "$build_tools/apksigner" verify "$apk"
+            certs="$("$build_tools/apksigner" verify --print-certs "$apk")"
+            signer_count="$(grep -c 'certificate SHA-256 digest:' <<< "$certs" || true)"
+            if [[ "$signer_count" -ne 1 ]]; then
+              echo "::error::Expected exactly one APK signer for $(basename "$apk"), found $signer_count."
+              exit 1
+            fi
+            apk_sha="$(awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}' <<< "$certs")"
+            if [[ "$apk_sha" != "$keystore_sha" ]]; then
+              echo "::error::APK signer certificate does not match the configured release keystore for $(basename "$apk")."
+              exit 1
+            fi
             badging="$("$build_tools/aapt" dump badging "$apk")"
             grep -Fq "package: name='com.shubhu.music'" <<< "$badging"
             grep -Fxq "application-label:'Shubhu'" <<< "$badging"
