@@ -2239,52 +2239,58 @@ class ShubhuNativeBridge(private val activity: MainActivity) {
   }
 
   @JavascriptInterface
-  fun secureSetSecret(name: String?, value: String?): String = try {
-    val keyName = name?.trim().orEmpty()
-    val secret = value.orEmpty()
-    if (keyName.isEmpty() || secret.isEmpty()) return fail("Invalid secret")
-    val cipher = secretCipher()
-    val encrypted = cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
-    val payload = JSONObject()
-      .put("iv", android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
-      .put("data", android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP))
-      .toString()
-    val ok = securePrefs.edit().putString("v1_$keyName", payload).commit()
-    if (!ok) fail("Secure storage could not save the key") else JSONObject().put("ok", true).toString()
-  } catch (t: Throwable) {
-    fail(t.message ?: "Secure storage is unavailable")
-  }
-
-  @JavascriptInterface
-  fun secureGetSecret(name: String?): String = try {
-    val keyName = name?.trim().orEmpty()
-    if (keyName.isEmpty()) return fail("Invalid secret")
-    val raw = securePrefs.getString("v1_$keyName", null)
-    if (raw.isNullOrBlank()) return JSONObject().put("ok", true).toString()
-    val payload = JSONObject(raw)
-    val iv = android.util.Base64.decode(payload.optString("iv"), android.util.Base64.NO_WRAP)
-    val data = android.util.Base64.decode(payload.optString("data"), android.util.Base64.NO_WRAP)
-    val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
-    keyStore.load(null)
-    val key = keyStore.getKey("shubhu_secret_key_v1", null) as? javax.crypto.SecretKey
-      ?: return fail("Secure storage is unavailable")
-    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
-      init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+  fun secureSetSecret(name: String?, value: String?): String {
+    return try {
+      val keyName = name?.trim().orEmpty()
+      val secret = value.orEmpty()
+      if (keyName.isEmpty() || secret.isEmpty()) return fail("Invalid secret")
+      val cipher = secretCipher()
+      val encrypted = cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
+      val payload = JSONObject()
+        .put("iv", android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
+        .put("data", android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP))
+        .toString()
+      val ok = securePrefs.edit().putString("v1_$keyName", payload).commit()
+      if (!ok) fail("Secure storage could not save the key") else JSONObject().put("ok", true).toString()
+    } catch (t: Throwable) {
+      fail(t.message ?: "Secure storage is unavailable")
     }
-    val value = String(cipher.doFinal(data), Charsets.UTF_8)
-    JSONObject().put("ok", true).put("value", value).toString()
-  } catch (t: Throwable) {
-    fail(t.message ?: "Secure storage is unavailable")
   }
 
   @JavascriptInterface
-  fun secureDeleteSecret(name: String?): String = try {
-    val keyName = name?.trim().orEmpty()
-    if (keyName.isEmpty()) return fail("Invalid secret")
-    val ok = securePrefs.edit().remove("v1_$keyName").commit()
-    if (ok) JSONObject().put("ok", true).toString() else fail("Could not remove the key")
-  } catch (t: Throwable) {
-    fail(t.message ?: "Could not remove the key")
+  fun secureGetSecret(name: String?): String {
+    return try {
+      val keyName = name?.trim().orEmpty()
+      if (keyName.isEmpty()) return fail("Invalid secret")
+      val raw = securePrefs.getString("v1_$keyName", null)
+      if (raw.isNullOrBlank()) return JSONObject().put("ok", true).toString()
+      val payload = JSONObject(raw)
+      val iv = android.util.Base64.decode(payload.optString("iv"), android.util.Base64.NO_WRAP)
+      val data = android.util.Base64.decode(payload.optString("data"), android.util.Base64.NO_WRAP)
+      val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
+      keyStore.load(null)
+      val key = keyStore.getKey("shubhu_secret_key_v1", null) as? javax.crypto.SecretKey
+        ?: return fail("Secure storage is unavailable")
+      val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+        init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+      }
+      val value = String(cipher.doFinal(data), Charsets.UTF_8)
+      JSONObject().put("ok", true).put("value", value).toString()
+    } catch (t: Throwable) {
+      fail(t.message ?: "Secure storage is unavailable")
+    }
+  }
+
+  @JavascriptInterface
+  fun secureDeleteSecret(name: String?): String {
+    return try {
+      val keyName = name?.trim().orEmpty()
+      if (keyName.isEmpty()) return fail("Invalid secret")
+      val ok = securePrefs.edit().remove("v1_$keyName").commit()
+      if (ok) JSONObject().put("ok", true).toString() else fail("Could not remove the key")
+    } catch (t: Throwable) {
+      fail(t.message ?: "Could not remove the key")
+    }
   }
 
   @JavascriptInterface
@@ -2743,7 +2749,7 @@ class ShubhuNativeBridge(private val activity: MainActivity) {
       val metaFile = File(dir, "$safeId.meta")
       val previousMeta = runCatching { if (metaFile.isFile) metaFile.readText() else null }.getOrNull()
       val storedItag = previousMeta?.split('|')?.getOrNull(2)
-      val canResume = file.isFile && file.length() >= 1024L && storedItag == pick.itag
+      val canResume = file.isFile && file.length() >= 1024L && storedItag?.toIntOrNull() == pick.itag
       if (!canResume) runCatching { file.delete() }
       runCatching {
         metaFile.parentFile?.mkdirs()

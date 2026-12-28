@@ -1453,7 +1453,7 @@ object ShubhuPublicDownloads {
         }
         val existingUri = ContentUris.withAppendedId(collection, existing.optLong("id"))
         val same = existing.optLong("size", -1L) == bytes.size.toLong() && runCatching {
-          resolver.openInputStream(existingUri)?.use { it.readBytes().toString(Charsets.UTF_8) == json }
+          resolver.openInputStream(existingUri)?.use { it.readBytes().toString(Charsets.UTF_8) == json } ?: false
         }.getOrDefault(false)
         if (!same) {
           resolver.openOutputStream(existingUri, "wt")?.use { it.write(bytes) }
@@ -1461,7 +1461,7 @@ object ShubhuPublicDownloads {
         }
         // Re-read the stored file before reporting success.
         val verified = runCatching {
-          resolver.openInputStream(existingUri)?.use { it.readBytes().toString(Charsets.UTF_8) == json }
+          resolver.openInputStream(existingUri)?.use { it.readBytes().toString(Charsets.UTF_8) == json } ?: false
         }.getOrDefault(false)
         if (!verified) return errorJson("verify_failed", "The lyrics file could not be verified.")
         return JSONObject()
@@ -1553,7 +1553,7 @@ object ShubhuPublicDownloads {
       return try {
         val sidecar = File(audio.parentFile, sidecarNameFor(audio.name))
         val removed = !sidecar.exists() || sidecar.delete()
-        if (removed) JSONObject().put("ok", true).toString() else errorJson("delete_failed", "Could not delete the lyrics file.")
+        if (removed) JSONObject().put("ok", true) else errorJson("delete_failed", "Could not delete the lyrics file.")
       } catch (t: Throwable) {
         errorJson("delete_failed", t.message ?: "Could not delete the lyrics file.")
       }
@@ -1565,14 +1565,14 @@ object ShubhuPublicDownloads {
     return try {
       val resolver = ctx.contentResolver
       val existing = querySidecarApi29(resolver, folder, sidecarName)
-        ?: return JSONObject().put("ok", true).toString()
+        ?: return JSONObject().put("ok", true)
       val owner = existing.optString("owner", "")
       if (owner.isNotBlank() && owner != ctx.packageName) {
         return errorJson("not_managed", "The lyrics file belongs to another app.")
       }
       val uri = ContentUris.withAppendedId(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), existing.optLong("id"))
       val deleted = resolver.delete(uri, null, null)
-      JSONObject().put("ok", deleted > 0).toString()
+      JSONObject().put("ok", deleted > 0)
     } catch (t: Throwable) {
       errorJson("delete_failed", t.message ?: "Could not delete the lyrics file.")
     }
