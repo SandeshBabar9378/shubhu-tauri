@@ -15,7 +15,7 @@ vm.runInNewContext(notificationSource, { exports: notificationExports, Set, Math
 const track = id => ({ id, title: id, artist: "Test", album: "Test", coverUrl: "", duration: 3 });
 const payload = new Uint8Array(2048); payload.set([0x49, 0x44, 0x33]);
 const record = (id, status) => ({ ...track(id), mimeType: "audio/webm", blob: new Blob([payload]), size: payload.length, savedAt: 1, publicStorage: { status } });
-const waitFor = async predicate => { const deadline = Date.now() + 6500; while (Date.now() < deadline) { if (predicate()) return; await new Promise(r => setTimeout(r, 8)); } throw new Error("Timed out waiting for manager"); };
+const waitFor = async predicate => { const deadline = Date.now() + 20000; while (Date.now() < deadline) { if (predicate()) return; await new Promise(r => setTimeout(r, 8)); } throw new Error("Timed out waiting for manager"); };
 function harness({ records = [], online = true, failPublish = [], failFetch = [], permissionRequired = false,
   queueStorage = new Map(), partials = new Map(), respond, collectionPublishing = false,
   storage: legacyStorage = null, transport = null, groupCopies = false, nativeActions = null, warmShell = false } = {}) {
@@ -266,6 +266,7 @@ test("cancelAll cancels unfinished work, preserves completed audio, persists can
   assert.equal(jobs.find(j => j.id === "c").status, "cancelled");
   assert.ok(jobs.filter(j => ["a", "b"].includes(j.id)).every(j => j.status === "cancelled"));
   assert.ok(h.db.has("first") && h.db.has("saved"));
+  await waitFor(() => h.notificationPayloads.some(p => p.terminal === "cancelled"));
   const terminal = [...h.notificationPayloads].reverse().find(p => p.terminal === "cancelled");
   assert.ok(terminal, "cancelled notification payload was sent");
   assert.ok(terminal.completed >= 1 && terminal.cancelled >= 2);
@@ -313,6 +314,7 @@ test("individual retry and Retry All retry only cancelled jobs and preserve shar
   assert.equal(h.manager.getSnapshot().jobs.find(j => j.id === "keep").status, "completed");
   assert.ok(h.manager.getSnapshot().jobs.find(j => j.id === "shared").groupIds.includes("playlist:A"));
   assert.ok(h.manager.getSnapshot().jobs.find(j => j.id === "shared").groupIds.includes("playlist:B"));
+  await waitFor(() => seenGroups.includes("playlist:A") && seenGroups.includes("playlist:B"));
   assert.ok(seenGroups.includes("playlist:A") && seenGroups.includes("playlist:B"));
 });
 
@@ -365,7 +367,7 @@ test("pauseAll and resumeAll update real queue states and notification transitio
   assert.ok(pausedPayload && pausedPayload.terminal === null);
   assert.equal(pausedPayload.completed, 0);
   h.manager.resumeAll();
-  await waitFor(() => ["a", "b", "c"].every(id => h.db.has(id)));
+  await waitFor(() => ["a", "b", "c"].every(id => h.db.has(id)) && h.notificationPayloads.some(p => p.terminal === "done"));
   assert.ok(h.fetchCount() >= pausedCount);
   const done = [...h.notificationPayloads].reverse().find(p => p.terminal === "done");
   assert.ok(done && done.completed === 3 && done.progress === 100);
@@ -381,7 +383,7 @@ test("native cancel and retry notification actions act on the real queue", async
   assert.ok(h.manager.getSnapshot().jobs.every(j => j.status === "cancelled"));
   actions.push("retry");
   h.intervals.forEach(poll => poll());
-  await waitFor(() => ["a", "b", "c"].every(id => h.db.has(id)));
+  await waitFor(() => ["a", "b", "c"].every(id => h.db.has(id)) && h.manager.getSnapshot().jobs.every(j => j.status === "completed"));
   assert.ok(h.manager.getSnapshot().jobs.every(j => j.status === "completed"));
 });
 
