@@ -7,6 +7,10 @@ on:
         description: Check experimental Android signing without building packages
         type: boolean
         default: false
+      android_compile_only:
+        description: Verify Android native compilation without publishing a signed release APK
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -21,6 +25,7 @@ permissions:
 
 jobs:
   android-signing:
+    if: ${{ !inputs.android_compile_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -55,7 +60,7 @@ jobs:
           echo "Android keystore and alias verified. APK verification will check the signing key."
 
   android-apk:
-    if: ${{ !inputs.signing_check_only }}
+    if: ${{ !cancelled() && !inputs.signing_check_only && (inputs.android_compile_only || needs.android-signing.result == 'success') }}
     needs: android-signing
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -206,15 +211,9 @@ jobs:
               if "uses-permission" in line:
                   print(" ", line.strip())
 
-      - name: Setup Android signing
-        env:
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+      - name: Configure Android build
         run: |
           cd src-tauri/gen/android
-          umask 077
           # The native Media3 audio plugin requires Android 8.0 (API 26).
           # tauri.conf.json sets this too; enforce it here in case the
           # generated template kept its API 24 default.
@@ -275,11 +274,6 @@ jobs:
           print("Patched root build.gradle.kts (compileSdk 37, Kotlin 2.5.0, jitpack, 4g heap)")
           print(root_gradle.read_text()[:520])
           PY
-          printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS" > keystore.properties
-          printf 'storePassword=%s\n' "$ANDROID_STORE_PASSWORD" >> keystore.properties
-          printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD" >> keystore.properties
-          printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/shubhu-release.keystore"
-          printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
           cat >> app/build.gradle.kts <<'EOF'
           dependencies {
               implementation("androidx.media3:media3-exoplayer:1.4.1")
@@ -298,6 +292,32 @@ jobs:
               }
           }
           EOF
+          cat >> app/proguard-rules.pro <<'EOF'
+
+          # InnerTubeX stream extraction + QuickJS player program + kotlinx.serialization
+          -keep class com.metrolist.innertubex.** { *; }
+          -keep class meow.nyx.quackjs.** { *; }
+          -dontwarn com.metrolist.innertubex.**
+          -dontwarn meow.nyx.quackjs.**
+          -keep class kotlinx.serialization.** { *; }
+          -keepattributes *Annotation*, InnerClasses, Signature, Exceptions, EnclosingMethod
+          EOF
+
+      - name: Setup Android signing
+        if: ${{ !inputs.android_compile_only }}
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+        run: |
+          cd src-tauri/gen/android
+          umask 077
+          printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS" > keystore.properties
+          printf 'storePassword=%s\n' "$ANDROID_STORE_PASSWORD" >> keystore.properties
+          printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD" >> keystore.properties
+          printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/shubhu-release.keystore"
+          printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
           cat >> app/build.gradle.kts <<'EOF'
 
           android {
@@ -319,18 +339,15 @@ jobs:
               }
           }
           EOF
-          cat >> app/proguard-rules.pro <<'EOF'
 
-          # InnerTubeX stream extraction + QuickJS player program + kotlinx.serialization
-          -keep class com.metrolist.innertubex.** { *; }
-          -keep class meow.nyx.quackjs.** { *; }
-          -dontwarn com.metrolist.innertubex.**
-          -dontwarn meow.nyx.quackjs.**
-          -keep class kotlinx.serialization.** { *; }
-          -keepattributes *Annotation*, InnerClasses, Signature, Exceptions, EnclosingMethod
-          EOF
+      - name: Compile Android debug APK for validation
+        if: ${{ inputs.android_compile_only }}
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
+          npm run tauri -- android build --debug --apk --target aarch64
 
       - name: Build APK (release, signed)
+        if: ${{ !inputs.android_compile_only }}
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           echo "--- gen/android/build.gradle.kts before build ---"
@@ -339,6 +356,7 @@ jobs:
           npm run tauri -- android build --apk --target aarch64 armv7
 
       - name: Verify signed APK identity
+        if: ${{ !inputs.android_compile_only }}
         shell: bash
         run: |
           build_tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -357,13 +375,14 @@ jobs:
           done
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.android_compile_only }}
         with:
           name: Shubhu-Experimental-Android-APK
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
   windows-exe:
-    if: ${{ !inputs.signing_check_only }}
+    if: ${{ !inputs.signing_check_only && !inputs.android_compile_only }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
