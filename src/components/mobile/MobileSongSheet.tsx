@@ -4,14 +4,12 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "@/lib/appRouter";
 import {
-  Download,
   EyeOff,
   Heart,
   ListEnd,
   ListMusic,
   ListPlus,
   Share2,
-  Trash2,
   UserRound,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
@@ -19,6 +17,7 @@ import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
 import { useAnchoredSheet } from "@/hooks/useAnchoredSheet";
 import type { LongPressAnchor } from "@/hooks/useLongPress";
 import { useDownload } from "@/hooks/useDownload";
+import { DownloadControlIcon } from "@/components/DownloadIndicator";
 import { AddToPlaylistModal } from "@/components/AddToPlaylistModal";
 import { applyStableArtworkFallback, getStableTrackArtworkUrl } from "@/lib/artwork";
 import { showSettingSaved } from "@/lib/settingsFeedback";
@@ -26,13 +25,17 @@ import { markNotInterested } from "@/lib/songPreferences";
 import type { Track } from "@/lib/types";
 import "./MobileSongSheet.css";
 
+import type { DownloadGroupInfo } from "@/lib/downloadManager";
+
 function SongSheetDialog({
   track,
+  downloadGroup,
   anchor,
   onClose,
   onAddPlaylist,
 }: {
   track: Track;
+  downloadGroup?: DownloadGroupInfo;
   anchor: LongPressAnchor | null;
   onClose: () => void;
   onAddPlaylist: () => void;
@@ -40,7 +43,7 @@ function SongSheetDialog({
   const router = useRouter();
   const { mode } = useDataMode();
   const { likedSongIds, toggleLike, playNext, setAppQueue, queue } = usePlayer();
-  const download = useDownload(track);
+  const download = useDownload(track, downloadGroup);
 
   const liked = likedSongIds.has(track.id);
   const cover = getStableTrackArtworkUrl(track, "hq", mode);
@@ -76,11 +79,6 @@ function SongSheetDialog({
   };
 
   const handleDownload = () => {
-    if (download.busy) {
-      if (download.cancel()) finish("Download cancelled");
-      return;
-    }
-    onClose();
     void download.toggle().then((message) => {
       if (message) showSettingSaved(message);
     });
@@ -148,7 +146,7 @@ function SongSheetDialog({
     })();
   };
 
-  const downloadLabel = download.status === "publishing" ? "Preparing" : download.busy ? download.label : download.publicIncomplete ? "Retry public copy" : download.offline ? "Remove download" : "Download";
+  const downloadLabel = download.label;
 
   return createPortal(
     <div className="shubhu-song-sheet-layer" role="presentation">
@@ -198,7 +196,7 @@ function SongSheetDialog({
 
           <button type="button" className="shubhu-song-sheet-row" onClick={handleDownload}>
             <span>{downloadLabel}</span>
-            {download.offline && !download.publicIncomplete ? <Trash2 aria-hidden="true" /> : <Download aria-hidden="true" />}
+            <DownloadControlIcon status={download.status} progress={download.progress} complete={download.offline} failed={download.publicIncomplete || download.status === "failed"} />
           </button>
           <button type="button" className="shubhu-song-sheet-row" onClick={handlePlayNext}>
             <span>Play next</span>
@@ -233,10 +231,12 @@ function SongSheetDialog({
  */
 export function MobileSongOptionsSheet({
   track,
+  downloadGroup,
   anchor = null,
   onClose,
 }: {
   track: Track | null;
+  downloadGroup?: DownloadGroupInfo;
   anchor?: LongPressAnchor | null;
   onClose: () => void;
 }) {
@@ -261,6 +261,7 @@ export function MobileSongOptionsSheet({
         <SongSheetDialog
           key={track.id}
           track={track}
+          downloadGroup={downloadGroup}
           anchor={anchor}
           onClose={onClose}
           onAddPlaylist={() => {

@@ -19,7 +19,7 @@ import { AppShellContext } from "@/context/AppShellContext";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useArtistPalette } from "@/hooks/useArtistPalette";
 import { Track } from "@/lib/types";
-import { applyStableArtworkFallback, getStableTrackArtworkUrl } from "@/lib/artwork";
+import { applyStableArtworkFallback, getDefaultArtworkFallbackUrl, getStableTrackArtworkUrl } from "@/lib/artwork";
 import type { LongPressAnchor } from "@/hooks/useLongPress";
 import { MobileSongOptionsSheet } from "@/components/mobile/MobileSongSheet";
 import { MobileSongActionSheet } from "@/components/mobile/MobileSongActionSheet";
@@ -78,6 +78,7 @@ export interface MobileCollectionViewProps {
   /** Owned playlist id: enables swipe to remove from this playlist. */
   playlistId?: string;
   downloadGroup?: DownloadGroupInfo;
+  offline?: boolean;
 }
 
 function formatDuration(seconds: number): string {
@@ -127,10 +128,11 @@ export function MobileCollectionView({
   showDownloadStorage = false,
   playlistId,
   downloadGroup,
+  offline = false,
 }: MobileCollectionViewProps) {
   const { playTrack, playShuffledQueue, currentTrack, isPlaying, downloadRecords } = usePlayer();
   const { mode } = useDataMode();
-  const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
+  const playOptions = offline || mode === "low" ? { appendSimilar: false } : undefined;
   const storageByTrack = useMemo(
     () => new Map(downloadRecords.map(record => [record.id, record.publicStorage])),
     [downloadRecords],
@@ -420,7 +422,7 @@ export function MobileCollectionView({
                           <img
                             src={getStableTrackArtworkUrl(track, "hq", mode)}
                             alt=""
-                            crossOrigin={artworkCrossOrigin(getStableTrackArtworkUrl(track, "hq", mode))}
+                            crossOrigin={offline ? undefined : artworkCrossOrigin(getStableTrackArtworkUrl(track, "hq", mode))}
                             referrerPolicy="no-referrer"
                             loading="lazy"
                             decoding="async"
@@ -445,7 +447,7 @@ export function MobileCollectionView({
                           )}
                         </span>
                       </button>
-                      <DownloadIndicator track={track} />
+                      <DownloadIndicator track={track} group={downloadGroup} />
                       <button
                         type="button"
                         className="shubhu-map-row-more"
@@ -468,8 +470,8 @@ export function MobileCollectionView({
         </div>
       )}
 
-      <MobileSongOptionsSheet track={sheetTrack} anchor={sheetAnchor} onClose={closeSongSheet} />
-      <MobileSongActionSheet track={actionSheetTrack} onClose={closeActionSheet} />
+      <MobileSongOptionsSheet downloadGroup={downloadGroup} track={sheetTrack} anchor={sheetAnchor} onClose={closeSongSheet} />
+      <MobileSongActionSheet downloadGroup={downloadGroup} track={actionSheetTrack} onClose={closeActionSheet} />
       <AddToPlaylistModal
         open={Boolean(addTrack)}
         track={addTrack}

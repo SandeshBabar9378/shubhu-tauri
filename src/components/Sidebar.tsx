@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { usePathname, useRouter } from "@/lib/appRouter";
 import { Home, Search, Library, Plus, Heart, ChevronLeft, ChevronRight, Settings, Download, Podcast, Radio } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { useConnectivity } from "@/lib/connectivity";
 import { PlaylistCollage } from "./PlaylistCollage";
 import { ShubhuBrand } from "./ShubhuLogo";
 import { MobileNavbar } from "./MobileNavbar";
@@ -32,6 +33,7 @@ interface SidebarProps {
 
 export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreatePlaylist, onOpenSettings, collapsed, onToggleCollapsed, hideDesktop = false, hideMobile = false }: SidebarProps) {
   const { user, playlists, savedPlaylists, setMobileExpanded } = usePlayer();
+  const { isOffline } = useConnectivity();
   const { theme } = useTheme();
   const { mode: homeMode } = useHomeMode();
   // Podcasts are opt-in (Settings → Podcasts). Off hides only this entry;
@@ -176,7 +178,7 @@ export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreate
         </div>
 
         {/* Separator & Playlists Header */}
-        {!collapsed && (
+        {!collapsed && !isOffline && (
           <div className="px-4 pt-4 pb-2 flex items-center justify-between border-t border-white/5 mt-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 font-mono">
               Your Playlists
@@ -194,7 +196,7 @@ export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreate
         {/* Playlists List */}
         <div className="flex-1 overflow-y-auto px-2 pt-1 pb-3 space-y-1 scrollbar-hide">
           {/* User playlists */}
-          {mounted &&
+          {mounted && !isOffline &&
             playlists.map((pl) => {
               const active = currentView === `playlist:${pl.id}`;
               const count = pl.tracks ? pl.tracks.length : (pl.trackCount || 0);
@@ -234,7 +236,7 @@ export function Sidebar({ currentView, onSelectView, onOpenProfile, onOpenCreate
             })}
 
           {/* Saved YouTube playlists */}
-          {mounted &&
+          {mounted && !isOffline &&
             savedPlaylists.map((sp) => {
               const active = currentView === `saved-playlist:${sp.id}`;
               return (

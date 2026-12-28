@@ -11,7 +11,7 @@
  * the working tree half-moved.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -75,5 +75,11 @@ const outIndex = path.join(root, "out", "index.html");
 if (!existsSync(outIndex)) {
   console.error("Offline build finished but out/index.html was not produced.");
   process.exit(1);
+}
+// Android init creates the platform resources from the Tauri template. Copy
+// the committed launcher variants before Gradle packages the generated project.
+const androidResources = path.join(root, "src-tauri", "gen", "android", "app", "src", "main", "res");
+if (existsSync(androidResources)) {
+  cpSync(path.join(root, "src-tauri", "icons", "android"), androidResources, { recursive: true });
 }
 console.log("Offline static bundle ready in out/");

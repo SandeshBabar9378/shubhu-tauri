@@ -34,6 +34,7 @@ function emptyState(): ShellNavState {
 /** Human label for a shell view. Local playlists are `playlist:<id>`. */
 export function viewLabel(view: string): string {
   if (view.startsWith("playlist:")) return "Playlist";
+  if (view.startsWith("offline:")) return "Collection";
   if (view.startsWith("folder:")) return "Folder";
   switch (view) {
     case "home":

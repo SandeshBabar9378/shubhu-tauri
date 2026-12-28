@@ -1,7 +1,16 @@
-name: Build Shubhu apps (APK + EXE)
+name: Build Shubhu Experimental (APK + EXE)
 
 on:
   workflow_dispatch:
+    inputs:
+      signing_check_only:
+        description: Check experimental Android signing without building packages
+        type: boolean
+        default: false
+      android_compile_only:
+        description: Build a debug APK for experimental testing without release signing secrets
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -11,8 +20,48 @@ on:
       - "package.json"
       - "package-lock.json"
 
+permissions:
+  contents: read
+
 jobs:
+  android-signing:
+    if: ${{ !inputs.android_compile_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check Android signing configuration
+        shell: bash
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+        run: |
+          missing=0
+          for name in ANDROID_KEY_ALIAS ANDROID_STORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_BASE64; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              missing=1
+            fi
+          done
+          if (( missing )); then
+            exit 1
+          fi
+          store="$(mktemp "$RUNNER_TEMP/shubhu-signing.XXXXXX")"
+          trap 'rm -f "$store"' EXIT
+          if ! printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$store"; then
+            echo "::error::ANDROID_KEY_BASE64 is invalid base64."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$store" -storepass:env ANDROID_STORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::The Android keystore could not be opened with the configured password and alias."
+            exit 1
+          fi
+          echo "Android keystore and alias verified. APK verification will check the signing key."
+
   android-apk:
+    if: ${{ !cancelled() && !inputs.signing_check_only && (inputs.android_compile_only || needs.android-signing.result == 'success') }}
+    needs: android-signing
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -35,8 +84,7 @@ jobs:
           fi
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-36" "ndk;29.0.13846066"
-          "$SDKMANAGER" "build-tools;36.0.0" || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "platforms;android-37.0" "ndk;29.0.13846066" "build-tools;36.0.0"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -59,6 +107,8 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import json
+          import re
 
           sources = sorted(Path("src-tauri/android").glob("*.kt"))
           if not sources:
@@ -73,13 +123,16 @@ jobs:
               line for line in matches[0].read_text().splitlines()
               if line.startswith("package ")
           )
+          identifier = json.loads(Path("src-tauri/tauri.conf.json").read_text())["identifier"]
+          gradle = Path("src-tauri/gen/android/app/build.gradle.kts").read_text()
+          if package_line != f"package {identifier}" or not re.search(r'applicationId\s*=\s*"' + re.escape(identifier) + r'"', gradle):
+              raise SystemExit("Generated Android package and application ID must match the Tauri identifier.")
           for source in sources:
-              lines = [
-                  package_line if line.startswith("package ") else line
-                  for line in source.read_text().splitlines()
-              ]
+              content = source.read_text()
+              if content.splitlines()[0] != package_line:
+                  raise SystemExit(f"Android package mismatch in {source}")
               target = target_dir / source.name
-              target.write_text("\n".join(lines) + "\n")
+              target.write_text(content)
               print(f"Patched {target} ({package_line})")
           PY
 
@@ -87,6 +140,7 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import json
           import re
 
           manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
@@ -132,8 +186,9 @@ jobs:
                       f'    <uses-permission android:name="{perm}" />\n    <application',
                       1,
                   )
-          services = """        <service
-                      android:name="com.shubhu.music.ShubhuPlaybackService"
+          identifier = json.loads(Path("src-tauri/tauri.conf.json").read_text())["identifier"]
+          services = f"""        <service
+                      android:name="{identifier}.ShubhuPlaybackService"
                       android:enabled="true"
                       android:exported="false"
                       android:foregroundServiceType="mediaPlayback">
@@ -142,7 +197,7 @@ jobs:
                       </intent-filter>
                   </service>
                   <service
-                      android:name="com.shubhu.music.ShubhuDownloadService"
+                      android:name="{identifier}.ShubhuDownloadService"
                       android:enabled="true"
                       android:exported="false"
                       android:foregroundServiceType="dataSync" />
@@ -154,8 +209,9 @@ jobs:
           for line in text.splitlines():
               if "uses-permission" in line:
                   print(" ", line.strip())
+          PY
 
-      - name: Setup Android signing
+      - name: Configure Android build
         run: |
           cd src-tauri/gen/android
           # The native Media3 audio plugin requires Android 8.0 (API 26).
@@ -218,11 +274,6 @@ jobs:
           print("Patched root build.gradle.kts (compileSdk 37, Kotlin 2.5.0, jitpack, 4g heap)")
           print(root_gradle.read_text()[:520])
           PY
-          printf 'keyAlias=%s\n' "${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
-          printf 'storePassword=%s\n' "${{ secrets.ANDROID_STORE_PASSWORD }}" >> keystore.properties
-          printf 'keyPassword=%s\n' "${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties
-          base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > "$RUNNER_TEMP/shubhu-release.keystore"
-          printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
           cat >> app/build.gradle.kts <<'EOF'
           dependencies {
               implementation("androidx.media3:media3-exoplayer:1.4.1")
@@ -241,6 +292,32 @@ jobs:
               }
           }
           EOF
+          cat >> app/proguard-rules.pro <<'EOF'
+
+          # InnerTubeX stream extraction + QuickJS player program + kotlinx.serialization
+          -keep class com.metrolist.innertubex.** { *; }
+          -keep class meow.nyx.quackjs.** { *; }
+          -dontwarn com.metrolist.innertubex.**
+          -dontwarn meow.nyx.quackjs.**
+          -keep class kotlinx.serialization.** { *; }
+          -keepattributes *Annotation*, InnerClasses, Signature, Exceptions, EnclosingMethod
+          EOF
+
+      - name: Setup Android signing
+        if: ${{ !inputs.android_compile_only }}
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+        run: |
+          cd src-tauri/gen/android
+          umask 077
+          printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS" > keystore.properties
+          printf 'storePassword=%s\n' "$ANDROID_STORE_PASSWORD" >> keystore.properties
+          printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD" >> keystore.properties
+          printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/shubhu-release.keystore"
+          printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
           cat >> app/build.gradle.kts <<'EOF'
 
           android {
@@ -262,18 +339,15 @@ jobs:
               }
           }
           EOF
-          cat >> app/proguard-rules.pro <<'EOF'
 
-          # InnerTubeX stream extraction + QuickJS player program + kotlinx.serialization
-          -keep class com.metrolist.innertubex.** { *; }
-          -keep class meow.nyx.quackjs.** { *; }
-          -dontwarn com.metrolist.innertubex.**
-          -dontwarn meow.nyx.quackjs.**
-          -keep class kotlinx.serialization.** { *; }
-          -keepattributes *Annotation*, InnerClasses, Signature, Exceptions, EnclosingMethod
-          EOF
+      - name: Compile Android debug APK for validation
+        if: ${{ inputs.android_compile_only }}
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
+          npm run tauri -- android build --debug --apk --target aarch64
 
       - name: Build APK (release, signed)
+        if: ${{ !inputs.android_compile_only }}
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           echo "--- gen/android/build.gradle.kts before build ---"
@@ -281,13 +355,32 @@ jobs:
           (cd src-tauri/gen/android && timeout 240 ./gradlew -q shubhuKgpDiag --no-configuration-cache 2>&1 | grep -E "SHUBHU_KGP|What went wrong|Could not|error|Exception|FAILED" | head -8 || true)
           npm run tauri -- android build --apk --target aarch64 armv7
 
+      - name: Verify APK identity and signature
+        shell: bash
+        run: |
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          shopt -s globstar nullglob
+          apks=(src-tauri/gen/android/app/build/outputs/apk/**/*.apk)
+          (( ${#apks[@]} > 0 ))
+          for apk in "${apks[@]}"; do
+            "$build_tools/apksigner" verify "$apk"
+            badging="$("$build_tools/aapt" dump badging "$apk")"
+            grep -Fq "package: name='com.shubhu.music.experimental'" <<< "$badging"
+            grep -Fxq "application-label:'Shubhu Experimental'" <<< "$badging"
+            manifest="$("$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml)"
+            grep -Fq "com.shubhu.music.experimental.ShubhuPlaybackService" <<< "$manifest"
+            grep -Fq "com.shubhu.music.experimental.ShubhuDownloadService" <<< "$manifest"
+            echo "Verified experimental package, label, services and signature for $(basename "$apk")"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
-          name: Shubhu-Android-APK
+          name: ${{ inputs.android_compile_only && 'Shubhu-Experimental-Android-Debug-APK' || 'Shubhu-Experimental-Android-APK' }}
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
   windows-exe:
+    if: ${{ !inputs.signing_check_only && !inputs.android_compile_only }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -311,7 +404,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Shubhu-Windows
+          name: Shubhu-Experimental-Windows
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi

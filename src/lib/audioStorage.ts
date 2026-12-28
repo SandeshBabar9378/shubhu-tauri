@@ -15,7 +15,7 @@
 import type { StreamQuality } from "./ytStream";
 
 export type DownloadGroupKind = "album" | "playlist" | "podcast";
-export type DownloadCollectionKind = "album" | "playlist" | "podcast" | "songs";
+export type DownloadCollectionKind = "album" | "playlist" | "podcast" | "songs" | "mix";
 
 /**
  * Ordered, offline-safe metadata for one downloaded collection.
@@ -44,6 +44,9 @@ export interface DownloadCollectionRecord {
   kind: DownloadCollectionKind;
   name: string;
   artworkUrl?: string;
+  artworkBlob?: Blob;
+  /** Full source membership, learned when browsing or downloading the collection. */
+  sourceManifest?: boolean;
   author?: string;
   description?: string;
   trackIds: string[];
@@ -63,9 +66,11 @@ export interface StoredAudioRecord {
   title?: string;
   artist?: string;
   coverUrl?: string;
+  localArtwork?: string;
   duration?: number;
   durationMeasured?: boolean;
   publicStorage?: DownloadPublicStorage;
+  publicCopies?: Record<string, DownloadPublicStorage>;
   album?: string;
   youtubeId?: string;
   isPodcast?: boolean;
@@ -85,6 +90,7 @@ export interface DownloadPublicStorage {
   bytes?: number;
   mimeType?: string;
   sourceBytes?: number;
+  error?: string;
 }
 
 export interface AudioStorageAdapter {
@@ -107,9 +113,8 @@ export interface CollectionStorageAdapter {
 const DB_NAME = "shubhu-offline";
 const STORE = "audio";
 const COLLECTION_STORE = "collections";
-// Version 2 adds only a new object store. The existing `audio` store, its keys
-// and every stored Blob are left untouched, so old downloads keep working.
-const DB_VERSION = 2;
+const PARTIAL_STORE = "partial-downloads";
+const DB_VERSION = 3;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -125,6 +130,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(COLLECTION_STORE)) {
         db.createObjectStore(COLLECTION_STORE, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(PARTIAL_STORE)) {
+        db.createObjectStore(PARTIAL_STORE, { keyPath: "id" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -157,20 +165,22 @@ async function run<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => I
 }
 
 function normalize(row: Partial<StoredAudioRecord> | undefined): StoredAudioRecord | null {
-  if (!row?.id || !(row.blob instanceof Blob)) return null;
+  if (!row?.id || !(row.blob instanceof Blob) || row.blob.size === 0) return null;
   return {
     id: row.id,
     blob: row.blob,
     savedAt: row.savedAt ?? Date.now(),
-    size: row.size ?? row.blob.size,
+    size: row.blob.size,
     mimeType: row.mimeType ?? row.blob.type ?? "application/octet-stream",
     sourceId: row.sourceId,
     title: row.title,
     artist: row.artist,
     coverUrl: row.coverUrl,
+    localArtwork: row.localArtwork,
     duration: row.duration,
     durationMeasured: row.durationMeasured,
     publicStorage: row.publicStorage,
+    publicCopies: row.publicCopies,
     album: row.album,
     youtubeId: row.youtubeId,
     isPodcast: row.isPodcast,
@@ -226,11 +236,27 @@ export const indexedDbAudioStorage: AudioStorageAdapter = {
 /** The adapter used by the app. Swap this only when adding native storage. */
 export const audioStorage: AudioStorageAdapter = indexedDbAudioStorage;
 
+export interface PartialDownload {
+  id: string;
+  url: string;
+  etag: string;
+  mimeType: string;
+  total: number;
+  blob: Blob;
+}
+
+export const partialDownloadStorage = {
+  get: (id: string) => runInStore<PartialDownload | undefined>(PARTIAL_STORE, "readonly", store => store.get(id)),
+  save: (record: PartialDownload) => runInStore(PARTIAL_STORE, "readwrite", store => store.put(record)),
+  remove: (id: string) => runInStore(PARTIAL_STORE, "readwrite", store => store.delete(id)),
+  clear: () => runInStore(PARTIAL_STORE, "readwrite", store => store.clear()),
+};
+
 /** Update metadata without recreating a download removed or replaced elsewhere. */
 export async function updateAudioMetadata(
   id: string,
   savedAt: number,
-  update: Pick<StoredAudioRecord, "duration" | "durationMeasured" | "publicStorage">,
+  update: Pick<StoredAudioRecord, "duration" | "durationMeasured" | "publicStorage" | "publicCopies" | "localArtwork">,
 ): Promise<void> {
   await run("readwrite", (store) => {
     const request = store.get(id);
@@ -260,6 +286,7 @@ function normalizeCollection(
           coverUrl: meta.coverUrl || "",
           duration: meta.duration || 0,
           youtubeId: meta.youtubeId,
+          isPodcast: meta.isPodcast,
           groupIndex: meta.groupIndex,
         }))
     : [];
@@ -268,9 +295,11 @@ function normalizeCollection(
     : [];
   return {
     id: row.id,
-    kind: row.kind === "playlist" || row.kind === "songs" ? row.kind : "album",
+    kind: row.kind === "playlist" || row.kind === "songs" || row.kind === "podcast" || row.kind === "mix" ? row.kind : "album",
     name: row.name || row.id,
     artworkUrl: row.artworkUrl,
+    artworkBlob: row.artworkBlob instanceof Blob ? row.artworkBlob : undefined,
+    sourceManifest: row.sourceManifest,
     author: row.author,
     description: row.description,
     trackIds,

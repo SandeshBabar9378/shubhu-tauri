@@ -1,0 +1,22 @@
+[data-mini-swipe-enabled="true"],
+[data-mini-swipe-enabled="true"] .shubhu-mini-swipe-viewport {
+  touch-action: pan-y pinch-zoom;
+}
+
+.shubhu-mini-swipe-viewport,
+.shubhu-mini-swipe-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: inherit;
+}
+
+.shubhu-mini-swipe-viewport {
+  overflow: clip;
+}
+
+.shubhu-mini-swipe-content[data-swipe-animated] .shubhu-mini-art,
+.shubhu-mini-swipe-content[data-swipe-animated] .shubhu-mini-meta {
+  animation: none;
+}

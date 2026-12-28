@@ -38,6 +38,8 @@ import {
   type ShellNavState,
 } from "@/lib/shellNavigation";
 
+import { useConnectivity } from "@/lib/connectivity";
+
 export function AppShell({
   children,
   phoneChromeOnly = false,
@@ -46,6 +48,7 @@ export function AppShell({
   /** Keep only the phone nav + mini-player (used by the standalone /settings route). */
   phoneChromeOnly?: boolean;
 }) {
+  const { isOffline } = useConnectivity();
   const router = useRouter();
   const pathname = usePathname();
   const documentPath = useNextPathname();
@@ -362,7 +365,9 @@ export function AppShell({
               showSearch={currentView === "search"}
               onOpenProfile={openProfile}
               onOpenSearch={() => setCurrentView("search")}
+              offline={isOffline}
               hideMobile={
+                (isOffline && currentView !== "search") ||
                 currentView === "home" ||
                 (theme === "og" && currentView === "radio") ||
                 Boolean(
