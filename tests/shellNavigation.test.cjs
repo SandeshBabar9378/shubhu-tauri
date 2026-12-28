@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 
 const {
   DEFAULT_SHELL_VIEW,
+  DOWNLOADS_DEEP_LINK, OPEN_DOWNLOADS_EVENT, consumeDownloadsHref, requestDownloadsOpen,
   routeContext, enterRoute, leaveRoute,
   getBackLabel,
   getBackTarget,
@@ -112,4 +113,34 @@ test("main routes reset context, direct routes and reload are safe", () => {
 
 test("upgraded session with old main-tab history restores only the current context", () => {
   assert.deepEqual(parseShellNav(JSON.stringify({ currentView: "playlist:x", stack: ["home", "library", "settings", "search", "liked"] })), { currentView: "playlist:x", stack: ["home", "search", "liked"] });
+});
+
+test("Downloads links open only the root shell and are consumed once", () => {
+  assert.equal(consumeDownloadsHref("/", "?view=downloads"), "/");
+  assert.equal(consumeDownloadsHref("/index.html", "?view=downloads&source=notification"), "/index.html?source=notification");
+  assert.equal(consumeDownloadsHref("/", ""), null);
+  assert.equal(consumeDownloadsHref("/settings", "?view=downloads"), null);
+  assert.equal(consumeDownloadsHref("/", "?view=other"), null);
+  const nav = pushView(parseShellNav(null), "downloads");
+  assert.equal(nav.currentView, "downloads");
+  assert.equal(popView(nav).currentView, "home");
+});
+
+test("warm notification dispatches to the live shell without reloading", () => {
+  const target = new EventTarget();
+  let opened = 0;
+  target.location = { assign() { assert.fail("Warm notification reloaded the page"); } };
+  target.addEventListener(OPEN_DOWNLOADS_EVENT, event => { event.preventDefault(); opened++; });
+  requestDownloadsOpen(target);
+  assert.equal(opened, 1);
+});
+
+test("cold notification retains its target in a URL until the shell mounts", () => {
+  const target = new EventTarget();
+  const destinations = [];
+  target.location = { assign(url) { destinations.push(url); } };
+  requestDownloadsOpen(target);
+  assert.deepEqual(destinations, [DOWNLOADS_DEEP_LINK]);
+  const href = new URL(destinations[0], "http://tauri.localhost");
+  assert.equal(consumeDownloadsHref(href.pathname, href.search), "/");
 });

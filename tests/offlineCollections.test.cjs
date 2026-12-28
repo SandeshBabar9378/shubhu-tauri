@@ -26,6 +26,21 @@ const eventually = async predicate => {
   assert.fail("Timed out waiting for offline state");
 };
 
+test("passive manifest refresh preserves a shared download exclusion; explicit request restores it", async () => {
+  const db = new Map();
+  const h = collectionHarness(db, async () => new Response(null, { status: 404 }));
+  const store = h.downloadCollections;
+  await store.hydrate();
+  await store.registerGroup(group, [track("a"), track("b")]);
+  await store.releaseCollection(group.id, ["a"]);
+  await store.registerGroup(group, [track("a"), track("b")]);
+  let collection = store.getSnapshot().find(item => item.id === group.id);
+  assert.deepEqual(ids(h.selectCollectionTracks(collection, new Set(["a", "b"]))), ["b"]);
+  await store.registerGroup(group, [track("a")], true, true);
+  collection = store.getSnapshot().find(item => item.id === group.id);
+  assert.deepEqual(ids(h.selectCollectionTracks(collection, new Set(["a", "b"]))), ["a", "b"]);
+});
+
 function collectionHarness(db, fetch) {
   return load("downloadCollections", {
     require: name => ({

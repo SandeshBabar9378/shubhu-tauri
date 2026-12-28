@@ -48,6 +48,8 @@ import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
 import { PlaylistCollage } from "@/components/PlaylistCollage";
 import { CollectionDownloadButton, DownloadActivity } from "@/components/DownloadIndicator";
+import { downloadManager } from "@/lib/downloadManager";
+import { MobileDownloadManager } from "@/components/MobileDownloadManager";
 import { MobileCollectionView } from "@/components/mobile/MobileCollectionView";
 import { MobileHome } from "@/components/home/MobileHome";
 import { MobileHomeOld } from "@/components/home/MobileHomeOld";
@@ -279,11 +281,11 @@ const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
 export default function Home() {
   const router = useRouter();
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist, openImportPlaylist } = useAppShell();
-  const { user, playlists, sharedWithMe, savedPlaylists, savedAlbums, savedPodcasts, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, refreshLibrary } = usePlayer();
+  const { downloadJobs, downloadRecords, downloadCollections, deleteCollectionDownloads, user, playlists, sharedWithMe, savedPlaylists, savedAlbums, savedPodcasts, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks, refreshLibrary } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
   const { isOffline } = useConnectivity();
-  const { downloadCollections: deviceCollections, downloadRecords, offlineIds } = usePlayer();
+  const { downloadCollections: deviceCollections, offlineIds } = usePlayer();
   const availableCollections = useMemo(() => new Map(deviceCollections.flatMap(collection => {
     const count = selectCollectionTracks(collection, offlineIds).length;
     return count ? [[collection.id, { collection, count }] as const] : [];
@@ -722,7 +724,7 @@ export default function Home() {
         id: `s:${sp.id}`,
         name: sp.title,
         saved: sp,
-        href: `/playlist/${sp.id}`,
+        href: sp.id.startsWith("mix:") ? `/mix/${sp.id.slice(4)}` : `/playlist/${sp.id}`,
       })),
       ...savedAlbums.map((album) => ({
         kind: "album" as const,
@@ -3484,42 +3486,7 @@ export default function Home() {
             </div>
           )}
 
-          {/* ===================== DOWNLOADS VIEW ===================== */}
-          {currentView === "downloads" && (
-            <>
-              <div className="sm:hidden -mx-4 -mt-4 -mb-[calc(var(--mobile-chrome-height)+22px)]">
-                <MobileCollectionView
-                  title="Downloads"
-                  showDownloadStorage
-                  icon={<Download aria-hidden="true" />}
-                  tracks={downloads}
-                  emptyTitle="No downloads yet"
-                  emptySubtitle="Use a song’s menu to download it for offline listening."
-                  onBack={goBack}
-                />
-              </div>
-              <div className="hidden sm:block space-y-4 sm:space-y-6 animate-in fade-in duration-200">
-                <div className="hidden sm:flex items-center gap-2">
-                  <Download className="w-5 h-5 text-[var(--theme-icon)]" />
-                  <h1 className="text-2xl font-extrabold text-white tracking-tight">Downloads</h1>
-                </div>
-                <DownloadActivity />
-                <div className="bg-neutral-950/40 rounded-2xl border border-neutral-900/60 p-2 divide-y divide-neutral-900">
-                  {downloads.length === 0 ? (
-                    <div className="py-16 text-center text-neutral-500">
-                      <Download className="w-12 h-12 mx-auto mb-3 opacity-30 text-neutral-400" />
-                      <p className="text-base font-semibold text-neutral-300">No downloads yet</p>
-                      <p className="text-xs text-neutral-500 mt-1">Use a song’s menu to download it for offline listening.</p>
-                    </div>
-                  ) : (
-                    downloads.map((track, i) => (
-                      <TrackRow key={track.id} track={track} index={i} queue={downloads} />
-                    ))
-                  )}
-                </div>
-              </div>
-            </>
-          )}
+          {currentView === "downloads" && <MobileDownloadManager onBack={goBack} />}
 
           {/* ===================== RECENT PLAYED VIEW ===================== */}
           {currentView === "recent" && (

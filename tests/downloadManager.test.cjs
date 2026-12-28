@@ -11,7 +11,7 @@ const source = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/l
 const track = id => ({ id, title: id, artist: "Test", album: "Test", coverUrl: "", duration: 3 });
 const payload = new Uint8Array(2048); payload.set([0x49, 0x44, 0x33]);
 const record = (id, status) => ({ ...track(id), mimeType: "audio/webm", blob: new Blob([payload]), size: payload.length, savedAt: 1, publicStorage: { status } });
-const waitFor = async predicate => { for (let i = 0; i < 250; i++) { if (predicate()) return; await new Promise(r => setTimeout(r, 8)); } throw new Error("Timed out waiting for manager"); };
+const waitFor = async predicate => { const deadline = Date.now() + 6500; while (Date.now() < deadline) { if (predicate()) return; await new Promise(r => setTimeout(r, 8)); } throw new Error("Timed out waiting for manager"); };
 function harness({ records = [], online = true, failPublish = [], failFetch = [], permissionRequired = false,
   queueStorage = new Map(), partials = new Map(), respond, collectionPublishing = false } = {}) {
   const db = new Map(records.map(r => [r.id, r]));
@@ -50,6 +50,7 @@ function harness({ records = [], online = true, failPublish = [], failFetch = []
   const exports = {};
   const injected = {
     "./downloadOutcome": outcome,
+    "./shellNavigation": require("../.tmp-carousel/shellNavigation.js"),
     "@/lib/audioQuality": { getActiveAudioQuality: () => "medium" },
     "@/lib/videoId": { isValidVideoId: () => false },
     "./testDownloadProvider": { getDownloadTestFileSize: () => 2048, isDownloadTestTrack: () => true, resolveDownloadSource: t => t.id === "unavailable" ? null : ({ url: t.id, mimeType: "audio/mpeg", expectedSize: 2048, sourceId: "test-direct", label: "Synthetic" }) },
@@ -78,7 +79,7 @@ test("bulk queue deduplicates a shared job, skips stored tracks, bounds workers,
   const shared = await h.manager.enqueue([track("one")], { ...group, id: "playlist:two" });
   assert.deepEqual(Array.from(shared.duplicates), ["one"]);
   await waitFor(() => h.manager.getSnapshot().batches.every(b => b.done));
-  assert.equal(h.fetchCount(), 4); assert.ok(h.maxFetch() <= 2);
+  assert.equal(h.fetchCount(), 7); assert.ok(h.maxFetch() <= 2);
   assert.equal(h.manager.getSnapshot().jobs.find(j => j.id === "bad").status, "failed");
   assert.equal(h.db.get("three").publicStorage.status, "published");
 });
@@ -130,10 +131,8 @@ test("startup recovery cannot prompt for legacy storage permission or start with
 });
 test("network interruption stops active bytes; queued work resumes after reconnect", async () => {
   const h = harness(); await h.manager.enqueue([track("a"), track("b"), track("c")]);
-  h.network(false); await waitFor(() => h.manager.getSnapshot().jobs.filter(j => j.status === "failed").length === 2);
-  assert.equal(h.manager.getSnapshot().jobs.find(j => j.id === "c").status, "queued");
-  h.network(true); await waitFor(() => h.db.get("c")?.publicStorage.status === "published");
-  assert.equal(h.manager.retry("a"), true); await waitFor(() => h.db.get("a")?.publicStorage.status === "published");
+  h.network(false); await waitFor(() => h.manager.getSnapshot().jobs.every(j => j.status === "waiting-network"));
+  h.network(true); await waitFor(() => ["a", "b", "c"].every(id => h.db.get(id)?.publicStorage.status === "published"));
 });
 
 test("pausing a collection releases its workers and preserves a shared active request", async () => {
@@ -280,4 +279,50 @@ test("legacy publication recovers from its stored Blob and then retires the prev
   assert.equal(h.fetchCount(), 0);
   assert.equal(h.db.get("old").publicStorage.uri, "content://media/audio/2");
   assert.deepEqual(h.retired, [["content://media/audio/1", "content://media/audio/2", "old"]]);
+});
+
+test("cancelling the primary owner during a shared transfer publishes only the surviving collection", async () => {
+  const h = harness({ collectionPublishing: true });
+  const first = { id: "playlist:first", kind: "playlist", title: "First" };
+  const second = { id: "playlist:second", kind: "playlist", title: "Second" };
+  await h.manager.enqueue([track("shared")], first);
+  await h.manager.enqueue([track("shared")], second);
+  h.manager.cancelGroup(first.id);
+  await waitFor(() => h.manager.getSnapshot().jobs.find(job => job.id === "shared")?.status === "completed");
+  assert.equal(h.fetchCount(), 1);
+  assert.deepEqual(h.publications.map(item => item.destination.id), [second.id]);
+  assert.equal(h.db.get("shared").publicCopies[first.id], undefined);
+  assert.equal(h.db.get("shared").publicCopies[second.id].status, "published");
+});
+
+test("a paused shared owner resumes by publishing durable bytes without a repeat network transfer", async () => {
+  const queueStorage = new Map();
+  const h = harness({ queueStorage, collectionPublishing: true });
+  const first = { id: "playlist:first", kind: "playlist", title: "First" };
+  const second = { id: "playlist:second", kind: "playlist", title: "Second" };
+  await h.manager.enqueue([track("shared")], first);
+  await h.manager.enqueue([track("shared")], second);
+  h.manager.pauseGroup(first.id);
+  await waitFor(() => h.manager.getSnapshot().jobs[0]?.status === "completed");
+  assert.deepEqual(h.publications.map(item => item.destination.id), [second.id]);
+  const restored = harness({ queueStorage, collectionPublishing: true, records: [h.db.get("shared")], online: false });
+  await restored.manager.hydrate();
+  restored.manager.resumeGroup(first.id);
+  await waitFor(() => restored.db.get("shared")?.publicCopies?.[first.id]?.status === "published");
+  assert.equal(restored.fetchCount(), 0);
+  assert.deepEqual(restored.publications.map(item => item.destination.id), [first.id]);
+});
+
+test("locally approved v2 queue migrates once with its destination and manual pause intact", async () => {
+  const group = { id: "album:legacy", kind: "album", title: "Legacy" };
+  const job = { ...track("legacy"), status: "paused", groupId: group.id, groupKind: group.kind, groupTitle: group.title, loaded: 0, total: 2048 };
+  const queueStorage = new Map([["shubhu_download_queue_v2", JSON.stringify({ jobs: [job], entries: [{ track: track("legacy"), group, batchId: "old" }], groups: [["legacy", [group.id]]], groupInfo: [[group.id, group]], manuallyPaused: ["legacy"] })]]);
+  const first = harness({ queueStorage, collectionPublishing: true });
+  await first.manager.hydrate();
+  assert.equal(first.manager.getSnapshot().jobs[0]?.status, "paused");
+  first.manager.cancel("legacy");
+  const restarted = harness({ queueStorage, collectionPublishing: true });
+  await restarted.manager.hydrate();
+  assert.equal(restarted.manager.getSnapshot().jobs.length, 0);
+  assert.equal(restarted.fetchCount(), 0);
 });

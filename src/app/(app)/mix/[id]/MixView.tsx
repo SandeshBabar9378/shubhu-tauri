@@ -36,7 +36,7 @@ export function MixView({ id }: { id: string }) {
     playShuffledQueue,
     isShuffle,
     refreshLibrary,
-    deletePlaylist,
+    deletePlaylist, downloadCollections, downloadRecords, downloadOnline, savedPlaylists, toggleSavedPlaylist,
   } = usePlayer();
   const { mode } = useDataMode();
   const playOptions = isOffline || mode === "low" ? { appendSimilar: false } : undefined;
@@ -129,6 +129,7 @@ export function MixView({ id }: { id: string }) {
     [mix, playlists],
   );
   const savedMixPlaylistId = savedMixPlaylist?.id ?? null;
+  const autoSavedMix = savedPlaylists.find(p => p.id === collectionId);
 
   const ensureMixPlaylist = useCallback(async (): Promise<string | null> => {
     if (savedMixPlaylistId) return savedMixPlaylistId;
@@ -151,7 +152,7 @@ export function MixView({ id }: { id: string }) {
   }, [addToPlaylist, createPlaylist, mix, refreshLibrary, savedMixPlaylistId]);
 
   const handleAddToLibrary = useCallback(async (): Promise<string> => {
-    if (savedMixPlaylistId) {
+    if (savedMixPlaylistId || autoSavedMix) {
       setNotice("Already in your library");
       return "Already in your library";
     }
@@ -160,19 +161,20 @@ export function MixView({ id }: { id: string }) {
     if (!playlistId) return "Couldn't add this mix";
     setNotice("Added to library");
     return "Added to library";
-  }, [ensureMixPlaylist, savedMixPlaylistId, tracks.length]);
+  }, [ensureMixPlaylist, savedMixPlaylistId, autoSavedMix, tracks.length]);
 
   const handleRemoveFromLibrary = useCallback(async (): Promise<string> => {
+    if (autoSavedMix) { toggleSavedPlaylist(autoSavedMix); setNotice("Removed from library"); return "Removed from library"; }
     if (!savedMixPlaylistId) return "Not in your library";
     await deletePlaylist(savedMixPlaylistId);
     await refreshLibrary();
     setNotice("Removed from library");
     return "Removed from library";
-  }, [deletePlaylist, refreshLibrary, savedMixPlaylistId]);
+  }, [deletePlaylist, refreshLibrary, savedMixPlaylistId, autoSavedMix, toggleSavedPlaylist]);
 
   const handleToggleLibrary = useCallback(async (): Promise<string> => {
-    return savedMixPlaylistId ? handleRemoveFromLibrary() : handleAddToLibrary();
-  }, [handleAddToLibrary, handleRemoveFromLibrary, savedMixPlaylistId]);
+    return savedMixPlaylistId || autoSavedMix ? handleRemoveFromLibrary() : handleAddToLibrary();
+  }, [handleAddToLibrary, handleRemoveFromLibrary, savedMixPlaylistId, autoSavedMix]);
 
   const loadFolders = useCallback(async () => {
     if (!userId) {
@@ -284,7 +286,7 @@ export function MixView({ id }: { id: string }) {
       },
     },
     {
-      label: savedMixPlaylist
+      label: savedMixPlaylist || autoSavedMix
         ? "Remove from library"
         : saving
           ? "Adding…"
@@ -318,9 +320,9 @@ export function MixView({ id }: { id: string }) {
           hasContent={Boolean(mix)}
           emptyTitle="This mix has no songs"
           notice={notice}
-          menuItems={isOffline ? [] : mobileMenuItems}
-          secondaryAction={isOffline ? undefined : {
-            active: Boolean(savedMixPlaylist),
+          menuItems={mobileMenuItems}
+          secondaryAction={{
+            active: Boolean(savedMixPlaylist || autoSavedMix),
             activeIcon: <Check aria-hidden="true" />,
             inactiveIcon: <Plus aria-hidden="true" />,
             activeLabel: "Remove from library",
@@ -419,7 +421,7 @@ export function MixView({ id }: { id: string }) {
                   type="button"
                   onClick={() => void handleToggleLibrary()}
                   disabled={saving}
-                  aria-pressed={Boolean(savedMixPlaylist)}
+                  aria-pressed={Boolean(savedMixPlaylist || autoSavedMix)}
                   className={`flex h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-all cursor-pointer active:scale-95 disabled:opacity-60 ${
                     savedMixPlaylist
                       ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300"

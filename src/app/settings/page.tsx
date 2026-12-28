@@ -63,6 +63,7 @@ declare global {
     };
   }
 }
+import { DownloadSettings } from "@/components/DownloadSettings";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeId } from "@/context/ThemeContext";
 import {
@@ -1450,6 +1451,7 @@ export default function SettingsPage() {
                         {downloadLocation}
                       </span>
                     </div>
+                    <DownloadSettings />
                   </div>
                 </section>
 
@@ -1938,6 +1940,7 @@ export default function SettingsPage() {
                   <h3 className="text-sm font-medium text-neutral-300">Download location</h3>
                   <p className="mt-1 break-words text-xs text-neutral-500">{downloadLocation}</p>
                 </div>
+                <DownloadSettings />
               </SectionCard>
 
               {/* Your Profile */}

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, resetRouteContext, routeFrames, ensureBundledBackAnchor, restoreBundledRoute } from "@/lib/appRouter";
-import { usePathname as useNextPathname } from "next/navigation";
+import { usePathname as useNextPathname, useSearchParams } from "next/navigation";
 import { isBundledShell } from "@/lib/offlineRuntime";
 import { BundledDetail } from "@/components/BundledDetail";
 import { Sidebar } from "@/components/Sidebar";
@@ -27,6 +27,9 @@ import { setOgChromeCompact, useOgScrollChrome } from "@/hooks/useOgScrollChrome
 import type { Track } from "@/lib/types";
 import {
   DEFAULT_SHELL_VIEW,
+  DOWNLOADS_DEEP_LINK,
+  OPEN_DOWNLOADS_EVENT,
+  consumeDownloadsHref,
   SHELL_NAV_STORAGE_KEY,
   ROUTE_NAV_KEY,
   getBackLabel,
@@ -39,6 +42,21 @@ import {
 } from "@/lib/shellNavigation";
 
 import { useConnectivity } from "@/lib/connectivity";
+
+/** Observe both initial URLs and same-path client navigation. Keeping the
+ * search-param reader behind Suspense preserves static export/SSR. */
+function DownloadsDeepLink({ onOpen }: { onOpen: () => void }) {
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    const { pathname, search, hash } = window.location;
+    const cleanHref = consumeDownloadsHref(pathname, search, hash);
+    if (cleanHref === null) return;
+    // Consume before opening; Back/other tabs must not reopen Downloads.
+    window.history.replaceState(window.history.state, "", cleanHref);
+    onOpen();
+  }, [searchParams, onOpen]);
+  return null;
+}
 
 export function AppShell({
   children,
@@ -211,6 +229,28 @@ export function AppShell({
     if (pathname !== "/") router.replace("/");
   }, [applyNav, pathname, router]);
 
+  const openDownloads = useCallback(() => {
+    setMobileExpanded(false);
+    resetRouteContext();
+    // A real document route (for example standalone Settings) will remount
+    // its shell. Carry the request in the URL, even if sessionStorage is off.
+    if (documentPath !== "/" && documentPath !== "/index.html") {
+      router.replace(DOWNLOADS_DEEP_LINK);
+      return;
+    }
+    setCurrentView("downloads");
+  }, [documentPath, router, setCurrentView, setMobileExpanded]);
+
+  useEffect(() => {
+    if (!navReady) return;
+    const open = (event: Event) => {
+      event.preventDefault();
+      openDownloads();
+    };
+    window.addEventListener(OPEN_DOWNLOADS_EVENT, open);
+    return () => window.removeEventListener(OPEN_DOWNLOADS_EVENT, open);
+  }, [navReady, openDownloads]);
+
   useEffect(() => { if (pathname === "/settings") applyNav({ currentView: "home", stack: [] }); }, [pathname, applyNav]);
   // All Back entry points use the same layer > expanded player > route > shell priority.
   const handleBack = useCallback((): boolean => {
@@ -340,6 +380,7 @@ export function AppShell({
 
   return (
     <AppShellContext.Provider value={contextValue}>
+      {navReady && <Suspense fallback={null}><DownloadsDeepLink onOpen={openDownloads} /></Suspense>}
       <div data-theme-region="app" className="shubhu-app-shell flex h-[100dvh] w-full overflow-hidden bg-[var(--background)] text-white shubhu-radial-bg">
         <Sidebar
           currentView={currentView}

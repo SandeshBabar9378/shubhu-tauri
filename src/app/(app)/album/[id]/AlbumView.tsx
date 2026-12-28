@@ -1,4 +1,5 @@
 "use client";
+import { downloadManager } from "@/lib/downloadManager";
 import { useOfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
 import { useConnectivity } from "@/lib/connectivity";
 import { CollectionDownloadButton } from "@/components/DownloadIndicator";
@@ -71,7 +72,7 @@ export function AlbumView({ id }: { id: string }) {
   const { isOffline } = useConnectivity();
   const collectionId = `album:${id}`;
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
-  const { playTrack, playShuffledQueue, isShuffle, offlineIds, savedAlbums, toggleSavedAlbum } = usePlayer();
+  const { playTrack, playShuffledQueue, isShuffle, downloadTracks, offlineIds, savedAlbums, toggleSavedAlbum, downloadRecords, downloadCollections, downloadJobs, downloadOnline, deleteCollectionDownloads } = usePlayer();
   const { mode } = useDataMode();
   // Apple layout opt-in: phone only, and only while the saved Home layout is
   // "apple". Every other combination keeps the committed page.
@@ -139,12 +140,14 @@ export function AlbumView({ id }: { id: string }) {
     };
   }, [id, isOffline]);
 
+  const localCollection = downloadCollections.find(c=>c.id==="album:"+id);
+  const playableIds = new Set(downloadRecords.filter(r => r.playable !== false).map(r=>r.id));
   // Test fixtures keep their original Track fields (catalogue/API rows are lossy).
   const testTracks = id === TEST_ALBUM_ID ? getDownloadTestAlbum().tracks : [];
   const tracks: Track[] = isOffline ? local.availableTracks : testTracks.length > 0
     ? testTracks
     : album
-      ? album.tracks.map(toTrack)
+      ? album.tracks.map(toTrack).filter(t=>downloadOnline||playableIds.has(t.id))
       : [];
   const downloadGroup = { kind: "album", id: collectionId, title: album?.title ?? "Album", author: album?.author, artworkUrl: album?.thumbnail } as const;
   useCollectionManifest(downloadGroup, tracks, !isOffline && !loading && Boolean(album && !error));
@@ -206,6 +209,9 @@ export function AlbumView({ id }: { id: string }) {
     },
   ];
   if (tracks.length > 0) {
+    if (!isOffline) mobileMenuItems.push({ label: "Download album", onClick: () => { void downloadTracks(tracks, downloadGroup); } });
+  if(downloadJobs.some(j=>(j.groupId==="album:"+id||j.groupIds?.includes("album:"+id))&&["queued","paused","waiting-network","downloading"].includes(j.status))) mobileMenuItems.push({label:"Cancel download",onClick:()=>downloadManager.cancelGroup("album:"+id)});
+  if(localCollection?.trackIds.some(t=>playableIds.has(t)&&!localCollection.excludedTrackIds?.includes(t))) mobileMenuItems.push({label:"Delete downloads",onClick:()=>{if(window.confirm("Delete album downloads?"))void deleteCollectionDownloads("album:"+id)}});
   }
   mobileMenuItems.push({ label: "Add to artist page", onClick: handleAddToArtistPage });
 

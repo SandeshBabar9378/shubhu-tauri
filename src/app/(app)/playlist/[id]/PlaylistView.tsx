@@ -1,4 +1,5 @@
 "use client";
+import { downloadManager } from "@/lib/downloadManager";
 import { useOfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
 import { useConnectivity } from "@/lib/connectivity";
 import { CollectionDownloadButton } from "@/components/DownloadIndicator";
@@ -68,7 +69,7 @@ export function PlaylistView({ id }: { id: string }) {
     toggleSavedPlaylist,
     downloadTestPlaylist,
     hideDownloadTestPlaylist,
-    offlineIds,
+    offlineIds, downloadCollections, downloadRecords, downloadOnline, deleteCollectionDownloads, downloadJobs,
   } = usePlayer();
   const { mode } = useDataMode();
   // Header artwork follows the large tier; the hook re-renders on a change.
@@ -157,11 +158,13 @@ export function PlaylistView({ id }: { id: string }) {
     };
   }, [id, isTestPlaylist, downloadTestPlaylist, user?.id, isOffline]);
 
+  const localCollection = downloadCollections.find(c=>c.id==="playlist:"+id);
+  const playableIds = new Set(downloadRecords.filter(r => r.playable !== false).map(r=>r.id));
   // Test fixtures keep their original Track fields (catalogue/API rows are lossy).
   const tracks: Track[] = isOffline ? local.availableTracks : isTestPlaylist
     ? downloadTestPlaylist.tracks ?? []
     : playlist
-      ? playlist.tracks.map(toTrack)
+      ? playlist.tracks.map(toTrack).filter(t=>downloadOnline||playableIds.has(t.id))
       : [];
   const downloadGroup = { kind: "playlist", id: collectionId, title: playlist?.title ?? "Playlist", author: playlist?.author, artworkUrl: playlist?.thumbnail } as const;
   useCollectionManifest(downloadGroup, tracks, !isOffline && !loading && Boolean(playlist?.id === id));

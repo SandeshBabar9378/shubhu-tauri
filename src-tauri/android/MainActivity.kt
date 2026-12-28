@@ -12,6 +12,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.provider.MediaStore
+import org.json.JSONArray
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -66,6 +70,7 @@ import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -78,6 +83,26 @@ private const val NOTIF_DOWNLOADS = 9502
 
 class MainActivity : TauriActivity() {
   private var shubhuWebView: WebView? = null
+  // Launch intents can arrive before the WebView or React shell is ready.
+  // Keep each action until the JavaScript bridge actually polls it.
+  private val pendingDownloadActions = ConcurrentLinkedQueue<String>()
+  private fun rememberDownloadAction(intent: Intent?) {
+    val action = intent?.getStringExtra("shubhu_download_action") ?: return
+    if (action == "open" || action == "pause" || action == "resume") pendingDownloadActions.add(action)
+    intent.removeExtra("shubhu_download_action")
+  }
+  fun takeDownloadAction(): String = pendingDownloadActions.poll() ?: ""
+
+  override fun onNewIntent(intent: Intent) {
+    rememberDownloadAction(intent)
+    super.onNewIntent(intent)
+    setIntent(intent)
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    outState.putStringArrayList("shubhu_pending_download_actions", ArrayList(pendingDownloadActions))
+    super.onSaveInstanceState(outState)
+  }
   // Registered before STARTED so the result is delivered even if Android
   // recreates the activity while its runtime permission dialog is showing.
   private val audioPermissionLauncher = registerForActivityResult(
@@ -137,6 +162,8 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    savedInstanceState?.getStringArrayList("shubhu_pending_download_actions")?.let { pendingDownloadActions.addAll(it) }
+    rememberDownloadAction(intent)
     // Allow chrome://inspect over USB (adb) so the WebView state can be
     // inspected while debugging the app on a real device.
     WebView.setWebContentsDebuggingEnabled(true)
@@ -204,6 +231,8 @@ data class NativePlayerState(
   val error: String? = null,
   val localTrackId: String? = null,
   val localQueue: Boolean = false,
+  val localPreviousId: String? = null,
+  val localNextId: String? = null,
   val localSleepEnded: Boolean = false,
   val localTransitionReason: Int? = null,
   val failedLocalIds: List<String> = emptyList(),
@@ -1053,6 +1082,8 @@ object ShubhuPlayer {
       error = lastError,
       localTrackId = p.currentMediaItem?.mediaId?.takeIf { localQueue },
       localQueue = localQueue,
+      localPreviousId = localNeighbour(p, false)?.let { p.getMediaItemAt(it).mediaId },
+      localNextId = localNeighbour(p, true)?.let { p.getMediaItemAt(it).mediaId },
       localSleepEnded = localSleepEnded,
       localTransitionReason = localTransitionReason,
       failedLocalIds = failedLocalIds.toList(),
@@ -1124,6 +1155,28 @@ object ShubhuPlayer {
     p.shuffleModeEnabled = shuffle
     p.setPauseAtEndOfMediaItems(sleep)
     if (!sleep) localSleepEnded = false
+  }
+
+  // Use the current Media3 timeline and shuffle order, just as a manual skip
+  // does. Repeat-one applies to automatic transitions, not a swipe.
+  private fun localNeighbour(p: ExoPlayer, next: Boolean): Int? {
+    if (!localQueue || p.mediaItemCount < 2) return null
+    val current = p.currentMediaItemIndex
+    if (current !in 0 until p.mediaItemCount) return null
+    val repeat = if (p.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else p.repeatMode
+    val timeline = p.currentTimeline
+    val neighbour = if (next) timeline.getNextWindowIndex(current, repeat, p.shuffleModeEnabled)
+      else timeline.getPreviousWindowIndex(current, repeat, p.shuffleModeEnabled)
+    return neighbour.takeIf {
+      it in 0 until p.mediaItemCount && it != current && p.getMediaItemAt(it).mediaId !in failedLocalIds
+    }
+  }
+
+  fun swipeLocalQueue(next: Boolean, fromId: String, targetId: String) {
+    val p = exo ?: return
+    if (p.currentMediaItem?.mediaId != fromId) return
+    val neighbour = localNeighbour(p, next) ?: return
+    if (p.getMediaItemAt(neighbour).mediaId == targetId) p.seekToDefaultPosition(neighbour)
   }
 
   fun stepLocalQueue(next: Boolean) {
@@ -1280,6 +1333,8 @@ object DownloadNotifier {
 
   private fun contentIntent(ctx: Context): PendingIntent? =
     ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
+      it.putExtra("shubhu_download_action", "open")
+      it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
       PendingIntent.getActivity(
         ctx,
         1,
@@ -1288,13 +1343,41 @@ object DownloadNotifier {
       )
     }
 
+  @Volatile private var queueNotes: Map<String, DownloadNote>? = null
+  private fun actionIntent(ctx: Context, action: String, request: Int): PendingIntent? =
+    ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
+      it.putExtra("shubhu_download_action", action)
+      it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      PendingIntent.getActivity(ctx, request, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+  fun syncQueue(ctx: Context, json: String) {
+    val array = JSONArray(json)
+    queueNotes = (0 until array.length()).associate { i ->
+      val row = array.getJSONObject(i)
+      val state = when(row.optString("status")) { "downloading", "publishing" -> "running"; "completed" -> "done"; "failed", "unavailable" -> "error"; else -> row.optString("status") }
+      row.optString("id") to DownloadNote(row.optString("title"), row.optLong("loaded"), row.optLong("total"), state, row.optString("error").takeIf { it.isNotBlank() })
+    }
+    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (queueNotes.isNullOrEmpty()) { nm.cancel(NOTIF_DOWNLOADS); return }
+    nm.notify(NOTIF_DOWNLOADS, build(ctx))
+  }
+
   fun build(ctx: Context): Notification {
     ensureChannel(ctx)
-    val all = notes.values.toList()
+    val queue = queueNotes
+    // Keep native byte progress live while the WebView is in the background.
+    // Only the JS durable-storage result can mark a queue item complete.
+    val all = queue?.map { (id, note) ->
+      val native = notes[id]
+      if (note.status == "running" && native?.status == "running") note.copy(loaded = native.loaded, total = native.total) else note
+    } ?: notes.values.toList()
     val active = all.filter { it.status == "running" }
     val done = all.filter { it.status == "done" }
     val paused = all.filter { it.status == "paused" }
     val failed = all.filter { it.status == "error" || it.status == "cancelled" }
+    val waiting = all.filter { it.status == "queued" || it.status == "waiting-network" }
+    val remaining = active.size + waiting.size + paused.size
     val builder = NotificationCompat.Builder(ctx, CHANNEL_DOWNLOADS)
       .setSmallIcon(android.R.drawable.stat_sys_download)
       .setContentIntent(contentIntent(ctx))
@@ -1309,27 +1392,30 @@ object DownloadNotifier {
       val what = if (active.size == 1) active[0].title else "${active.size} songs"
       builder
         .setContentTitle("Downloading $what")
-        .setContentText(if (total > 0) "$pct%" else "Starting…")
+        .setContentText((if (total > 0) "$pct%" else "Preparing audio") + " · " + done.size + "/" + all.size + " complete · " + remaining + " remaining")
+        .addAction(android.R.drawable.ic_media_pause, "Pause all", actionIntent(ctx, "pause", 2))
         .setOngoing(true)
         .setProgress(100, pct, total <= 0)
-    } else if (failed.isNotEmpty() && done.isEmpty()) {
+    } else if (waiting.isNotEmpty() || paused.isNotEmpty()) {
+      val network = waiting.any { it.status == "waiting-network" }
+      builder.setContentTitle(if (network) "Waiting for eligible network" else if (waiting.isNotEmpty()) "Waiting in queue" else "Downloads paused")
+        .setContentText("${done.size}/${all.size} complete · $remaining remaining")
+        .setProgress(0, 0, false).setOngoing(false)
+      if (paused.isNotEmpty()) builder.addAction(android.R.drawable.ic_media_play, "Resume all", actionIntent(ctx, "resume", 3))
+      if (waiting.isNotEmpty()) builder.addAction(android.R.drawable.ic_media_pause, "Pause all", actionIntent(ctx, "pause", 2))
+    } else if (failed.isNotEmpty()) {
       val first = failed.first()
       builder
         .setSmallIcon(if (first.status == "cancelled") android.R.drawable.stat_sys_download else android.R.drawable.stat_notify_error)
         .setContentTitle(if (first.status == "cancelled") "Download cancelled" else "Download failed")
         .setContentText(first.error?.takeIf { it.isNotBlank() } ?: first.title)
-        .setOngoing(false)
+        .setProgress(0, 0, false).setOngoing(false)
     } else if (done.isNotEmpty()) {
       builder
         .setSmallIcon(android.R.drawable.stat_sys_download_done)
-        .setContentTitle(if (done.size == 1) "Audio received" else "${done.size} audio files received")
-        .setContentText("Open Shubhu to check offline and public storage")
-        .setOngoing(false)
-    } else if (paused.isNotEmpty()) {
-      builder
-        .setContentTitle("Download paused")
-        .setContentText(paused.first().title)
-        .setOngoing(false)
+        .setContentTitle(if (queue == null) { if (done.size == 1) "Audio received" else "${done.size} audio files received" } else { if (done.size == 1) "Download complete" else "${done.size} downloads complete" })
+        .setContentText(if (queue == null) "Open Shubhu to check offline and public storage" else if (done.size == 1) done[0].title else "Saved in your library")
+        .setProgress(0, 0, false).setOngoing(false)
     } else {
       builder
         .setContentTitle("Shubhu downloads")
@@ -1417,7 +1503,7 @@ class ShubhuDownloadService : Service() {
  * It drives the native Media3 player directly and resolves/downloads audio
  * with the phone's own network (no CORS, no datacenter IP issues).
  */
-class ShubhuNativeBridge(private val activity: Activity) {
+class ShubhuNativeBridge(private val activity: MainActivity) {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val appContext: Context get() = activity.applicationContext
 
@@ -1436,6 +1522,12 @@ class ShubhuNativeBridge(private val activity: Activity) {
 
   private val downloads = ConcurrentHashMap<String, DownloadState>()
   private val downloadTitles = ConcurrentHashMap<String, String>()
+  private val downloadCollections = ConcurrentHashMap<String, String>()
+  @JavascriptInterface
+  fun setDownloadCollection(jobId: String?, folder: String?) {
+    val id = safeJobId(jobId)
+    if (folder.isNullOrBlank()) downloadCollections.remove(id) else downloadCollections[id] = folder
+  }
   private val downloadPool = Executors.newFixedThreadPool(2)
   @Volatile private var downloadWakeLock: PowerManager.WakeLock? = null
 
@@ -1491,6 +1583,8 @@ class ShubhuNativeBridge(private val activity: Activity) {
       .put("localQueue", s.localQueue)
       .put("localSleepEnded", s.localSleepEnded)
     s.localTrackId?.let { obj.put("localTrackId", it) }
+    s.localPreviousId?.let { obj.put("localPreviousId", it) }
+    s.localNextId?.let { obj.put("localNextId", it) }
     s.localTransitionReason?.let { obj.put("localTransitionReason", it) }
     if (s.failedLocalIds.isNotEmpty()) obj.put("failedLocalIds", org.json.JSONArray(s.failedLocalIds))
     if (!s.error.isNullOrBlank()) obj.put("error", s.error)
@@ -1580,6 +1674,12 @@ class ShubhuNativeBridge(private val activity: Activity) {
   @JavascriptInterface
   fun stepLocalQueue(next: Boolean): String = onMain {
     ShubhuPlayer.stepLocalQueue(next)
+    ok(stateJson())
+  }
+
+  @JavascriptInterface
+  fun swipeLocalQueue(next: Boolean, fromId: String, targetId: String): String = onMain {
+    ShubhuPlayer.swipeLocalQueue(next, fromId, targetId)
     ok(stateJson())
   }
 
@@ -1758,6 +1858,76 @@ class ShubhuNativeBridge(private val activity: Activity) {
   }
 
   // ── Download publishing permission (Android 8/9 only asks) ───────────────
+
+  @Volatile private var downloadNetworkPolicy = "both"
+  @JavascriptInterface
+  fun setDownloadNetworkPolicy(policy: String?) { downloadNetworkPolicy = if (policy == "wifi" || policy == "cellular") policy else "both" }
+  private fun eligibleDownloadNetwork(): Boolean { val type = getDownloadNetwork(); return type != "offline" && (downloadNetworkPolicy == "both" || type == downloadNetworkPolicy) }
+
+  @JavascriptInterface
+  fun getDownloadNetwork(): String = try {
+    val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val capabilities = cm.getNetworkCapabilities(cm.activeNetwork)
+    when {
+      capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "offline"
+      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+      else -> "unknown"
+    }
+  } catch (_: Exception) { "offline" }
+
+  @JavascriptInterface
+  fun setDownloadQueueState(json: String?) {
+    if (json != null && hasNotificationPermission()) runCatching { DownloadNotifier.syncQueue(appContext, json) }
+  }
+
+  @JavascriptInterface
+  fun consumeDownloadAction(): String = activity.takeDownloadAction()
+
+  /** Return real file size only for the recorded managed music path. */
+  @JavascriptInterface
+  fun getManagedDownloadBytes(rawUri: String?, path: String?): Double = try {
+    val uri = Uri.parse(rawUri ?: "")
+    val bytes = if (uri.scheme == "content" && uri.authority == "media" && Build.VERSION.SDK_INT >= 29) {
+      appContext.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE), null, null, null)?.use { c ->
+        if (!c.moveToFirst()) -1L else {
+          val folder = c.getString(0) ?: ""
+          val name = c.getString(1) ?: ""
+          if (folder.startsWith("Music/Shubhu/Downloads/") && path?.endsWith(folder + name) == true) c.getLong(2) else -1L
+        }
+      } ?: -1L
+    } else if (uri.scheme == "file" && Build.VERSION.SDK_INT < 29) {
+      val file = File(uri.path ?: "").canonicalFile
+      val root = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Shubhu/Downloads").canonicalFile
+      if (file.path.startsWith(root.path + File.separator) && file.isFile) file.length() else -1L
+    } else -1L
+    bytes.toDouble()
+  } catch (_: Throwable) { -1.0 }
+
+  /** Only delete the exact Shubhu-managed file recorded at publication. */
+  @JavascriptInterface
+  fun deleteManagedDownload(rawUri: String?, path: String?): String = try {
+    val uri = Uri.parse(rawUri ?: "")
+    if (uri.scheme == "content" && uri.authority == "media" && Build.VERSION.SDK_INT >= 29) {
+      val resolver = appContext.contentResolver
+      val valid = resolver.query(uri, arrayOf(MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.MediaColumns.OWNER_PACKAGE_NAME), null, null, null)?.use { c ->
+        if (!c.moveToFirst()) true else {
+          val folder = c.getString(0) ?: ""
+          val name = c.getString(1) ?: ""
+          folder.startsWith("Music/Shubhu/Downloads/") && c.getString(2) == appContext.packageName && path?.endsWith(folder + name) == true
+        }
+      } ?: false
+      if (!valid) fail("Not a verified Shubhu download") else {
+        resolver.delete(uri, null, null)
+        JSONObject().put("ok", true).toString()
+      }
+    } else if (uri.scheme == "file" && Build.VERSION.SDK_INT < 29) {
+      val file = File(uri.path ?: "").canonicalFile
+      val root = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Shubhu/Downloads").canonicalFile
+      if (!file.path.startsWith(root.path + File.separator) || path?.endsWith(file.path.substringAfter("/Music/").let { "Music/" + it }) != true) fail("Not a Shubhu download")
+      else JSONObject().put("ok", !file.exists() || file.delete()).toString()
+    } else fail("Unsupported download URI")
+  } catch (t: Throwable) { fail(t.message ?: "Could not delete download") }
 
   @JavascriptInterface
   fun getDownloadPermissionStatus(): String = try {
@@ -2012,6 +2182,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     val safeId = safeJobId(jobId)
     if (safeId.isEmpty() || safeId.length > 120) return fail("Invalid download job id")
     if (video.length != 11) return fail("Invalid videoId")
+    if (!eligibleDownloadNetwork()) return fail("Network unavailable for downloads")
     val existing = downloads[safeId]
     if (existing != null && existing.status == "running" && !existing.cancelled) {
       return JSONObject().put("ok", true).put("status", "running").toString()
@@ -2036,7 +2207,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     val state = downloads[safeJobId(jobId)] ?: return fail("Unknown download job")
     return JSONObject()
       .put("ok", true)
-      .put("status", state.status)
+      .put("status", if (state.paused) "paused" else state.status)
       .put("loaded", state.loaded)
       .put("total", state.total)
       .put("mimeType", state.mimeType)
@@ -2183,6 +2354,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     var itag = -1
     val metadata = downloadPartialMetadata(safeId)
     try {
+      if (!eligibleDownloadNetwork()) throw IOException("Network unavailable for downloads")
       var pick = YtResolver.resolve(videoId, quality)
       itag = pick.itag
       state.mimeType = pick.mimeType
@@ -2243,6 +2415,11 @@ class ShubhuNativeBridge(private val activity: Activity) {
           mayRestart = false
         }
         while (!finished && failure == null && !state.cancelled) {
+          if (!eligibleDownloadNetwork()) {
+            state.paused = true
+            state.cancelled = true
+            throw IOException("Network unavailable for downloads")
+          }
           if (total > 0L && offset >= total) {
             finished = true
             break
@@ -2329,6 +2506,11 @@ class ShubhuNativeBridge(private val activity: Activity) {
               var pieceRead = 0L
               while (true) {
                 if (state.cancelled) break
+                if (!eligibleDownloadNetwork()) {
+                  state.paused = true
+                  state.cancelled = true
+                  throw IOException("Network unavailable for downloads")
+                }
                 if (expected >= 0L && pieceRead >= expected) break
                 val limit = if (expected >= 0L) minOf(buf.size.toLong(), expected - pieceRead).toInt() else buf.size
                 val read = input.read(buf, 0, limit)

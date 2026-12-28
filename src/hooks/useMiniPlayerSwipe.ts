@@ -18,16 +18,18 @@ interface Press {
   moved: boolean;
   blocked: boolean;
   samples: { x: number; time: number }[];
+  targets?: { next?: () => void; previous?: () => void };
 }
 
 interface TrackTransition {
   trackKey: string;
   sign: number;
   phase: "exit" | "waiting" | "enter";
+  preview?: boolean;
 }
 
 /** One gesture for the whole mini bar, with motion applied only to its metadata. */
-export function useMiniPlayerSwipe(trackKey: string, onNext: () => void, onPrevious: () => void) {
+export function useMiniPlayerSwipe(trackKey: string, onNext: () => void, onPrevious: () => void, captureTargets?: () => { next?: () => void; previous?: () => void }) {
   const { enabled } = useMiniPlayerSwipePreference();
   const metadataRef = useRef<HTMLDivElement>(null);
   const pressRef = useRef<Press | null>(null);
@@ -94,6 +96,13 @@ export function useMiniPlayerSwipe(trackKey: string, onNext: () => void, onPrevi
 
     const pending = transitionRef.current;
     if (pending?.phase === "waiting" && pending.trackKey !== trackKey) {
+      if (pending.preview) {
+        stopMotion();
+        transitionRef.current = null;
+        clearPosition();
+        element?.removeAttribute("data-swipe-animated");
+        return;
+      }
       pending.phase = "enter";
       const offset = pending.sign * -Math.min(element?.clientWidth ?? 0, 100);
       animate(
@@ -143,6 +152,7 @@ export function useMiniPlayerSwipe(trackKey: string, onNext: () => void, onPrevi
       moved: false,
       blocked,
       samples: [{ x: event.clientX, time: event.timeStamp }],
+      targets: !blocked ? captureTargets?.() : undefined,
     };
   }
 
@@ -161,8 +171,10 @@ export function useMiniPlayerSwipe(trackKey: string, onNext: () => void, onPrevi
     press.samples.push({ x: event.clientX, time: event.timeStamp });
     const element = metadataRef.current;
     if (axis !== "horizontal" || press.blocked || !element || noMotion()) return;
-    element.style.transform = `translateX(${dx}px)`;
-    element.style.opacity = String(Math.max(0.66, 1 - Math.abs(dx) / 340));
+    const preview = press.targets;
+    const distance = preview ? (dx < 0 ? preview.next : preview.previous) ? Math.max(-element.clientWidth, Math.min(element.clientWidth, dx)) : dx * 0.12 : dx;
+    element.style.transform = `translateX(${distance}px)`;
+    element.style.opacity = preview ? "1" : String(Math.max(0.66, 1 - Math.abs(dx) / 340));
   }
 
   function settle() {
@@ -188,20 +200,21 @@ export function useMiniPlayerSwipe(trackKey: string, onNext: () => void, onPrevi
     const elapsed = recent ? event.timeStamp - recent.time : 0;
     const velocity = recent && elapsed > 0 ? (event.clientX - recent.x) / elapsed : 0;
     const direction = !cancelled && enabled ? swipeDirection(lockSwipeAxis(press.axis, dx, dy), dx, dy, velocity) : null;
-    if (!direction) {
+    const targetAction = direction && press.targets ? press.targets[direction] : undefined;
+    if (!direction || (press.targets && !targetAction)) {
       settle();
       return;
     }
 
     const element = metadataRef.current;
     const sign = direction === "next" ? -1 : 1;
-    const transition: TrackTransition = { trackKey, sign, phase: "exit" };
+    const transition: TrackTransition = { trackKey, sign, phase: "exit", preview: Boolean(press.targets) };
     transitionRef.current = transition;
     element?.setAttribute("data-swipe-animated", "");
-    const exit = Math.max(Math.abs(dx) + 28, element?.clientWidth ?? 0);
+    const exit = press.targets ? element?.clientWidth ?? 0 : Math.max(Math.abs(dx) + 28, element?.clientWidth ?? 0);
     animate(
       { transform: element?.style.transform || "translateX(0)", opacity: element?.style.opacity || 1 },
-      { transform: `translateX(${sign * exit}px)`, opacity: 0 },
+      { transform: `translateX(${sign * exit}px)`, opacity: press.targets ? 1 : 0 },
       EXIT_MS,
       () => {
         transition.phase = "waiting";
@@ -220,7 +233,8 @@ export function useMiniPlayerSwipe(trackKey: string, onNext: () => void, onPrevi
             },
           );
         }, TRACK_WAIT_MS);
-        if (direction === "next") actions.current.onNext();
+        if (targetAction) targetAction();
+        else if (direction === "next") actions.current.onNext();
         else actions.current.onPrevious();
       },
     );

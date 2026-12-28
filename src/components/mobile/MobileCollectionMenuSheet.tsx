@@ -14,6 +14,7 @@ import {
   Share2,
   Shuffle,
 } from "lucide-react";
+import { downloadManager } from "@/lib/downloadManager";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useAnchoredSheet } from "@/hooks/useAnchoredSheet";
@@ -118,6 +119,7 @@ function CollectionMenuDialog({
     savedAlbums,
     toggleSavedPlaylist,
     toggleSavedAlbum,
+    downloadTracks, downloadJobs, downloadRecords, downloadCollections, deleteCollectionDownloads,
     createPlaylist,
     addToPlaylist,
     deletePlaylist,
@@ -125,6 +127,11 @@ function CollectionMenuDialog({
   } = usePlayer();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
 
+  const downloadGroupId = target.kind === "album" ? "album:" + target.id : target.kind === "mix" ? "mix:" + target.id : "playlist:" + target.id;
+  const collectionJobs = downloadJobs.filter(j => j.groupId === downloadGroupId || j.groupIds?.includes(downloadGroupId));
+  const hasPending = collectionJobs.some(j => ["queued","downloading","waiting-network","paused"].includes(j.status));
+  const collection = downloadCollections.find(c => c.id === downloadGroupId);
+  const hasFiles = collection?.trackIds.some(id => !collection.excludedTrackIds?.includes(id) && downloadRecords.some(r=>r.id===id));
   const artwork = target.artwork || getDefaultArtworkFallbackUrl();
   const { wrapRef, style: sheetStyle, placement } = useAnchoredSheet(
     anchor,
@@ -369,6 +376,8 @@ function CollectionMenuDialog({
             <span>Add to folder</span>
             <FolderPlus aria-hidden="true" />
           </button>
+          {hasPending && <><button type="button" className="shubhu-colsheet-row" onClick={()=>{downloadManager.pauseGroup(downloadGroupId);onClose()}}>Pause downloads</button><button type="button" className="shubhu-colsheet-row" onClick={()=>{downloadManager.resumeGroup(downloadGroupId);onClose()}}>Resume downloads</button><button type="button" className="shubhu-colsheet-row" onClick={()=>{downloadManager.cancelGroup(downloadGroupId);onClose()}}>Cancel download</button></>}
+          {hasFiles && <button type="button" className="shubhu-colsheet-row" onClick={()=>{onClose();if(window.confirm("Delete this collection’s downloaded audio? Shared audio will be kept.")) void deleteCollectionDownloads(downloadGroupId)}}>Delete downloads</button>}
           <CollectionDownloadButton showLabel className="shubhu-colsheet-row"
             group={{ kind: target.kind === "album" ? "album" : "playlist", id: `${target.kind}:${target.id}`, title: target.title, artworkUrl: artwork, author: target.author }}
             loadTracks={() => loadCollectionTracks(target)} onNotice={showSettingSaved} />

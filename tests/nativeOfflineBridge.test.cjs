@@ -40,6 +40,13 @@ function harness() {
       calls.push(["step", next]);
       return response({ localTrackId: next ? "b" : "a", localTransitionReason: 2, currentTime: 0 });
     },
+    swipeLocalQueue(next, fromId, targetId) {
+      calls.push(["swipe", next, fromId, targetId]);
+      const neighbour = next ? state.localNextId : state.localPreviousId;
+      return state.localTrackId === fromId && neighbour === targetId
+        ? response({ localTrackId: targetId, localTransitionReason: 2 })
+        : response();
+    },
     verifyPublicDownload: () => JSON.stringify({ ok: true, verified: true }),
     lookupLocalAudio: () => JSON.stringify({ ok: true, localUrl: "file:///cached-cover" }),
   };
@@ -133,6 +140,35 @@ test("offline playback sends stable item metadata and cached artwork, follows na
   assert.equal(h.javascriptSkips(), 0);
   assert.equal(h.networkResolutions(), 0);
   assert.deepEqual(h.errors, []);
+});
+
+test("swiping uses Media3's shuffled neighbour and rejects a stale preview without reloading", async t => {
+  const h = harness();
+  t.after(() => h.engine.destroy());
+  h.engine.loadNativeTrack({
+    videoId: "a", title: "A", artist: "Fixture Artist",
+    localQueue: {
+      items: ["a", "b", "c"].map(id => item(id, "content://media/audio/" + id)),
+      selected: "a", options: { ...options, shuffle: true },
+    },
+  });
+  await until(() => h.engine.ownsLocalQueue());
+  h.response({ localNextId: "c" });
+  h.engine.syncNow();
+  await until(() => h.updates.at(-1)?.localNextId === "c");
+
+  h.engine.swipeLocalQueue(true, "a", "b");
+  await until(() => h.calls.some(call => call[0] === "swipe"));
+  assert.equal(h.updates.at(-1).localTrackId, "a");
+
+  h.engine.swipeLocalQueue(true, "a", "c");
+  await until(() => h.updates.at(-1)?.localTrackId === "c");
+  h.engine.swipeLocalQueue(true, "a", "c");
+  await until(() => h.calls.filter(call => call[0] === "swipe").length === 3);
+  assert.equal(h.updates.at(-1).localTrackId, "c");
+  assert.equal(h.calls.filter(call => call[0] === "queue").length, 1);
+  assert.equal(h.javascriptSkips(), 0);
+  assert.equal(h.networkResolutions(), 0);
 });
 
 test("an unavailable native offline selection does not fall back to online resolution", async t => {

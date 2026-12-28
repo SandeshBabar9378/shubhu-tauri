@@ -34,6 +34,8 @@ export interface NativeAudioState {
   error?: string;
   localQueue?: boolean;
   localTrackId?: string;
+  localPreviousId?: string;
+  localNextId?: string;
   localSleepEnded?: boolean;
   localTransitionReason?: number;
   failedLocalIds?: string[];
@@ -107,6 +109,7 @@ export interface NativeAudioEngine {
   ownsLocalQueue: () => boolean;
   setLocalQueueOptions: (options: NativeQueueOptions) => void;
   stepLocalQueue: (next: boolean) => boolean;
+  swipeLocalQueue: (next: boolean, fromId: string, targetId: string) => void;
   orderLocalQueue: (ids: string[]) => void;
   /** Pull the native state immediately (used after returning to foreground). */
   syncNow: () => void;
@@ -142,6 +145,7 @@ interface ShubhuNativeBridge {
   setLocalQueue?(items: string, selected: string, start: number, shuffle: boolean, repeat: string, sleep: boolean): string;
   setLocalQueueOptions?(shuffle: boolean, repeat: string, sleep: boolean): string;
   stepLocalQueue?(next: boolean): string;
+  swipeLocalQueue?(next: boolean, fromId: string, targetId: string): string;
   orderLocalQueue?(ids: string): string;
   selfTest?(videoId: string, quality: string): string;
 }
@@ -624,6 +628,16 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
     return true;
   }
 
+  function swipeLocalQueue(next: boolean, fromId: string, targetId: string): void {
+    if (!localQueue) return;
+    const gen = generation;
+    enqueue("local_queue_swipe", gen, async () => {
+      const raw = getBridge()?.swipeLocalQueue?.(next, fromId, targetId);
+      const state = raw && parseBridgeResult(raw).state;
+      if (state && gen === generation) applyState(state);
+    });
+  }
+
   function orderLocalQueue(ids: string[]): void {
     const gen = generation;
     enqueue("local_queue_order", gen, async () => {
@@ -767,6 +781,7 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
     ownsLocalQueue: () => localQueue,
     setLocalQueueOptions,
     stepLocalQueue,
+    swipeLocalQueue,
     orderLocalQueue,
     syncNow,
     destroy: () => {

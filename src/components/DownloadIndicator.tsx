@@ -8,11 +8,12 @@ import { downloadByteProgress } from "@/lib/downloadOutcome";
 import { selectCollectionTracks } from "@/lib/downloadCollections";
 import type { Track } from "@/lib/types";
 
-export function DownloadIndicator({ track, group }: { track: Track; group?: DownloadGroupInfo }) {
-  const dl = useDownload(track, group);
+export function DownloadIndicator({ track, group, manifest }: { track: Track; group?: DownloadGroupInfo; manifest?: Track[] }) {
+  const dl = useDownload(track, group, manifest);
   if (!resolveTrackDownloadSource(track) && !dl.offline && !dl.job) return null;
   const failed = dl.publicIncomplete || dl.status === "failed" || dl.status === "cancelled" || dl.status === "unavailable" || !!dl.error;
-  const done = dl.offline && !failed && !dl.busy && dl.status !== "paused";
+  const progress = dl.job?.status === "downloading" ? dl.progress : undefined;
+  const done = dl.offline && dl.groupStored && dl.status !== "paused" && !failed && !dl.busy;
   return <button type="button" data-swipe-ignore="true" aria-label={dl.label} title={dl.label}
     disabled={done || dl.status === "publishing"} className={`relative shrink-0 flex items-center justify-center w-7 h-7 rounded-full ${done ? "text-emerald-400" : "text-neutral-400"}`}
     onClick={e => { e.stopPropagation(); void dl.toggle(); }}>

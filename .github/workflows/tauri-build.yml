@@ -3,13 +3,16 @@ name: Build Shubhu Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, integration/experimental-consolidation]
     paths:
       - "src-tauri/**"
       - "src/**"
       - ".github/workflows/tauri-build.yml"
       - "package.json"
       - "package-lock.json"
+      - "next.config.ts"
+      - "scripts/**"
+      - "public/**"
 
 permissions:
   contents: read
@@ -55,6 +58,12 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify integration commit checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Building exact commit $GITHUB_SHA"
 
       - uses: actions/setup-node@v4
         with:
@@ -167,6 +176,7 @@ jobs:
               "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.WAKE_LOCK",
+              "android.permission.ACCESS_NETWORK_STATE",
           ]
           for perm in perms:
               if perm not in text:
@@ -378,6 +388,7 @@ jobs:
             grep -Fq "com.shubhu.music.ShubhuPlaybackService" <<< "$manifest"
             grep -Fq "com.shubhu.music.ShubhuDownloadService" <<< "$manifest"
             echo "Verified Shubhu production package, label, services and signature for $(basename "$apk")"
+            echo "Release certificate SHA-256: $apk_sha"
           done
 
       - uses: actions/upload-artifact@v4

@@ -24,7 +24,8 @@ function subscribe(notify: () => void) {
 function readPreference(): boolean {
   if (sessionOverride !== undefined) return sessionOverride;
   try {
-    return window.localStorage.getItem(MINI_PLAYER_SWIPE_KEY) !== "false";
+    const saved = window.localStorage.getItem(MINI_PLAYER_SWIPE_KEY);
+    return saved === null ? window.localStorage.getItem("shubhu_mini_swipe") !== "0" : saved !== "false";
   } catch {
     return true;
   }

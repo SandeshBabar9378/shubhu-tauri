@@ -185,6 +185,8 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
     togglePlay,
     nextTrack,
     prevTrack,
+    getMiniSwipeTargets,
+    commitMiniSwipe,
     isShuffle,
     toggleShuffle,
     isRepeat,
@@ -343,6 +345,8 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
   const [dragging, setDragging] = useState(false);
   const dragXRef = useRef(0);
   const gestureRef = useRef<{
+    fromId: string | undefined;
+    nativeTargets?: { prev: Track | null; next: Track | null };
     id: number;
     startX: number;
     startY: number;
@@ -742,10 +746,14 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
     };
   }, [applePlayer, view, currentTrack, upNextTracks.length, queue, mode, setAppQueue]);
 
-  const previousSong = queue.length
-    ? queue[(playingIndex - 1 + queue.length) % queue.length]
-    : null;
-  const nextSong = queue.length ? queue[(playingIndex + 1) % queue.length] : null;
+  const swipeTargets = getMiniSwipeTargets();
+  const nativeTargets = gestureRef.current?.nativeTargets ?? (swipeTargets.native ? swipeTargets : null);
+  const previousSong = nativeTargets
+    ? nativeTargets.prev
+    : queue.length ? queue[(playingIndex - 1 + queue.length) % queue.length] : null;
+  const nextSong = nativeTargets
+    ? nativeTargets.next
+    : queue.length ? queue[(playingIndex + 1) % queue.length] : null;
 
   // ── Connect: real output + account device picker ───────────────────────────
   // Everything below reads live data: `connect.outputs` are the audio outputs
@@ -874,7 +882,10 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
 
   const onSwipePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (showMenu || showPlaylistSheet || showSleepSheet) return;
+    const targets = getMiniSwipeTargets();
     gestureRef.current = {
+      fromId: currentTrack?.id,
+      nativeTargets: targets.native ? targets : undefined,
       id: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
@@ -944,8 +955,13 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
     if (gesture.axis === "x") {
       const dx = dragXRef.current;
       setDragging(false);
-      if (Math.abs(dx) > swipeThreshold) {
-        if (dx < 0) nextTrack();
+      if (Math.abs(dx) > swipeThreshold && gesture.fromId === currentTrack?.id) {
+        if (gesture.nativeTargets) {
+          const target = dx < 0 ? gesture.nativeTargets.next : gesture.nativeTargets.prev;
+          if (target && gesture.fromId) {
+            commitMiniSwipe(target, gesture.fromId, dx < 0 ? "next" : "previous", true);
+          }
+        } else if (dx < 0) nextTrack();
         else prevTrack();
       }
       setDrag(0);
