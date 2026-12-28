@@ -62,6 +62,7 @@ try {
   await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   await send("Network.setBlockedURLs", { urls: ["https://*", "*://127.0.0.1:3197/api/*"] });
   await send("Page.enable");
+  await send("Emulation.setEmulatedMedia", { features: [] });
   // The smoke test owns a disposable Chromium profile and must not reuse
   // the service worker or fixtures of a previous build.
   await send("Storage.clearDataForOrigin", { origin: "http://127.0.0.1:3197", storageTypes: "all" });

@@ -47,6 +47,7 @@ export async function checkMiniPlayerSwipes({ send, evaluate, until }) {
   const settled = root => until(`${select(`${root} ${META}`)}?.style.transform === ""`);
 
   await visible(OG);
+  await delay(550);
   assert.match(await evaluate(`getComputedStyle(${select(OG)}).touchAction`), /pan-y/);
   assert.equal(await evaluate(`${select(OG)}.classList.contains("is-compact")`), false);
   const originalButton = await box(`${OG} ${NEXT}`);
@@ -146,6 +147,7 @@ export async function checkMiniPlayerSwipes({ send, evaluate, until }) {
   await evaluate(`(${collection}).click()`);
   await until("!!document.querySelector('[aria-label=\"Play Fixture One\"]')");
   await evaluate("document.querySelector('[aria-label=\"Play Fixture One\"]').click()", true);
+  await title("One");
   await visible(STANDARD);
   await until(`!${select(STANDARD)}?.hasAttribute("data-mini-swipe-enabled")`);
   const disabledTitle = await evaluate(`${select(`${STANDARD} ${TITLE}`)}.textContent`);
