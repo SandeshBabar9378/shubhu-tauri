@@ -84,8 +84,7 @@ jobs:
           fi
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-36" "platforms;android-37" "ndk;29.0.13846066"
-          "$SDKMANAGER" "build-tools;36.0.0" || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "platforms;android-37.0" "ndk;29.0.13846066" "build-tools;36.0.0"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -210,6 +209,7 @@ jobs:
           for line in text.splitlines():
               if "uses-permission" in line:
                   print(" ", line.strip())
+          PY
 
       - name: Configure Android build
         run: |
