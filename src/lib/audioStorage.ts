@@ -66,6 +66,7 @@ export interface StoredAudioRecord {
   duration?: number;
   durationMeasured?: boolean;
   publicStorage?: DownloadPublicStorage;
+  publicCopies?: Record<string, DownloadPublicStorage>;
   album?: string;
   youtubeId?: string;
   isPodcast?: boolean;
@@ -162,7 +163,7 @@ function normalize(row: Partial<StoredAudioRecord> | undefined): StoredAudioReco
     id: row.id,
     blob: row.blob,
     savedAt: row.savedAt ?? Date.now(),
-    size: row.size ?? row.blob.size,
+    size: row.blob.size,
     mimeType: row.mimeType ?? row.blob.type ?? "application/octet-stream",
     sourceId: row.sourceId,
     title: row.title,
@@ -171,6 +172,7 @@ function normalize(row: Partial<StoredAudioRecord> | undefined): StoredAudioReco
     duration: row.duration,
     durationMeasured: row.durationMeasured,
     publicStorage: row.publicStorage,
+    publicCopies: row.publicCopies,
     album: row.album,
     youtubeId: row.youtubeId,
     isPodcast: row.isPodcast,
@@ -230,7 +232,7 @@ export const audioStorage: AudioStorageAdapter = indexedDbAudioStorage;
 export async function updateAudioMetadata(
   id: string,
   savedAt: number,
-  update: Pick<StoredAudioRecord, "duration" | "durationMeasured" | "publicStorage">,
+  update: Pick<StoredAudioRecord, "duration" | "durationMeasured" | "publicStorage" | "publicCopies">,
 ): Promise<void> {
   await run("readwrite", (store) => {
     const request = store.get(id);

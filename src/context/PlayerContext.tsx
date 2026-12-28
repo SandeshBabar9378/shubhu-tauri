@@ -51,6 +51,7 @@ import {
 } from "@/lib/crossfade";
 import { isValidVideoId } from "@/lib/videoId";
 import { getTrackContentUri, isLocalTrack, isLocalTrackId } from "@/lib/localMusic";
+import { miniSwipeTargets } from "@/lib/miniSwipe";
 import { ensureDownloadPermission } from "@/lib/downloadPermission";
 import { resolveAssetUrl } from "@/lib/offlineRuntime";
 import {
@@ -340,6 +341,8 @@ interface PlayerContextType {
   playShuffledQueue: (tracks: Track[]) => Promise<void>;
   togglePlay: () => void;
   nextTrack: () => void;
+  getMiniSwipeTargets: () => {prev: Track|null;next:Track|null};
+  commitMiniSwipe: (track: Track, fromId: string) => void;
   prevTrack: () => void;
   seek: (seconds: number) => void;
   setVolume: (vol: number) => void;
@@ -392,10 +395,13 @@ interface PlayerContextType {
   downloadTestPlaylist: Playlist;
   downloadTestPlaylistVisible: boolean;
   hideDownloadTestPlaylist: () => void;
-  downloadTrack: (track: Track, group?: DownloadGroupInfo) => Promise<AuthResult>;
+  downloadTrack: (track: Track, group?: DownloadGroupInfo, manifest?: Track[]) => Promise<AuthResult>;
   downloadTracks: (tracks: Track[], group?: DownloadGroupInfo) => Promise<EnqueueResult>;
   retryDownload: (id: string) => boolean;
+  /** Retries a set of eligible ids after one permission check (Retry All / notification). */
+  retryDownloads: (ids: string[]) => number;
   cancelDownload: (id: string) => boolean;
+  deleteCollectionDownloads: (groupId: string) => Promise<void>;
   clearFinishedDownloads: () => void;
   /** Removes the song from one collection only; stored audio is kept. */
   removeTrackFromDownloadCollection: (collectionId: string, trackId: string) => Promise<void>;
@@ -466,6 +472,8 @@ const LIBRARY_CACHE_KEYS = [
   "shubhu_followed_artists",
   "recentlyPlayed",
   "shubhu_downloads",
+  "shubhu_collection_pending",
+  "shubhu_download_queue_v2",
 ];
 function clearLibraryCaches() {
   LIBRARY_CACHE_KEYS.forEach((key) => lsSet(key, "[]"));
@@ -1316,7 +1324,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       offlineIdsRef.current = new Set(offlineIdsRef.current).add(track.id);
       setOfflineIds(new Set(offlineIdsRef.current));
       // Collection membership is a reference only; the Blob stays in audioStorage.
-      void downloadCollections.addCompleted(record);
+      await downloadCollections.addCompleted(record);
+      const collection = downloadCollections.getSnapshot().find(c => c.id === record.groupId);
+      if (collection && !isDownloadTestTrackId(record.id) && collection.kind !== "songs") {
+        const rawId = collection.id.slice(collection.id.indexOf(":") + 1);
+        const id = collection.id.startsWith("mix:") ? collection.id : rawId;
+        const entry = { id, title: collection.name, author: collection.author || "", thumbnail: collection.artworkUrl || track.coverUrl, trackCount: collection.trackIds.length, episodeCount: collection.trackIds.length };
+        if (!collection.id.startsWith("playlist:fixed:") && collection.id !== "playlist:liked" && collection.id !== "playlist:liked-songs" && !playlistsRef.current.some(p => p.id === id)) {
+          const key = collection.kind === "album" ? "savedAlbums" : collection.kind === "podcast" ? "savedPodcasts" : "savedPlaylists";
+          const stored = lsGetJSON<typeof entry[]>(key, []);
+          if (!stored.some(p => p.id === id)) {
+            const updated = [...stored, entry];
+            lsSet(key, JSON.stringify(updated));
+            if (collection.kind === "album") setSavedAlbums(updated);
+            else if (collection.kind === "podcast") setSavedPodcasts(updated);
+            else setSavedPlaylists(updated);
+            const action = collection.kind === "album" ? "save_album" : collection.kind === "podcast" ? "save_podcast" : "save_playlist";
+            const field = collection.kind === "album" ? "savedAlbum" : collection.kind === "podcast" ? "savedPodcast" : "savedPlaylist";
+            const update = { action, [field]: entry };
+            const pending = lsGetJSON<Record<string, unknown>[]>("shubhu_collection_pending", []);
+            lsSet("shubhu_collection_pending", JSON.stringify([...pending, update]));
+            if (await postLibraryRef.current(update)) {
+              const latest = lsGetJSON<Record<string, unknown>[]>("shubhu_collection_pending", []);
+              lsSet("shubhu_collection_pending", JSON.stringify(latest.filter(x=>JSON.stringify(x)!==JSON.stringify(update))));
+            }
+          }
+        }
+      }
 
       // Temporary test fixtures stay on this device only. They must never
       // enter the account's synced Downloads library.
@@ -1365,11 +1399,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (track) await postLibraryRef.current({ action: "remove_download", trackId: id });
     };
 
+    const offGroupCancelled=downloadManager.onGroupCancelled((groupId,ids)=>{void downloadCollections.releaseCollection(groupId,ids)});
     const offCompleted = downloadManager.onCompleted(handleCompleted);
     const offRemoved = downloadManager.onRemoved(handleRemoved);
     return () => {
       offCompleted();
       offRemoved();
+      offGroupCancelled();
     };
   }, []);
 
@@ -1573,6 +1609,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // been uploaded; if the upload fails, keep the local copy and retry later.
       if (!(await importLocalOnce(userId))) return;
       await flushPendingDownloads();
+      const collections = lsGetJSON<Record<string, unknown>[]>("shubhu_collection_pending", []);
+      for (const update of collections) { if (!(await postLibrary(update))) return; }
+      if (collections.length) { const latest = lsGetJSON<Record<string,unknown>[]>("shubhu_collection_pending", []); lsSet("shubhu_collection_pending",JSON.stringify(latest.filter(v=>!collections.some(c=>JSON.stringify(c)===JSON.stringify(v))))); }
 
       const seq = ++refreshSeqRef.current;
       const res = await fetch(`/api/library?userId=${encodeURIComponent(userId)}`, { cache: "no-store" });
@@ -3214,6 +3253,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const getMiniSwipeTargets = () => {
+    if (radioStationRef.current || shouldForwardToJam()) return {prev:null,next:null};
+    const q = queueRef.current; const index = q[currentIndexRef.current]?.id === currentTrackRef.current?.id ? currentIndexRef.current : q.findIndex(t=>t.id===currentTrackRef.current?.id);
+    return miniSwipeTargets(q,index,navigator.onLine===false,offlineIdsRef.current,isShuffleRef.current,shuffleQueueRef.current,isRepeat);
+  };
+  const commitMiniSwipe = (track: Track, fromId: string) => {
+    if (currentTrackRef.current?.id!==fromId || shouldForwardToJam() || radioStationRef.current) return;
+    const index = queueRef.current.findIndex(t=>t.id===track.id);
+    if(index<0 || (navigator.onLine===false&&!offlineIdsRef.current.has(track.id))) return;
+    closePlay("skip"); currentIndexRef.current=index;setCurrentIndex(index);
+    void playTrack(queueRef.current[index],undefined,{context:"continue",appendSimilar:false});
+  };
   const nextTrack = async () => {
     // Live radio has no track queue: next is disabled while radio is active.
     if (radioStationRef.current) return;
@@ -3448,6 +3499,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } catch {}
     }
 
+    if (!isLiked && lsGet("shubhu_auto_download_likes") === "1" && !downloadManager.getSnapshot().jobs.some(j=>j.id===track.id && (j.status==="paused"||j.status==="cancelled"))) {
+      const group: DownloadGroupInfo = { kind: "playlist", id: "playlist:liked-songs", title: "Liked Songs" };
+      void downloadTrack(track, group);
+    }
     // Sync to API (best-effort)
     if (user?.id) {
       try {
@@ -3767,6 +3822,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         batchId: "mobile-only",
       };
     }
+    await downloadManager.hydrate();
+    if (group) { const { confirmBulkDownload } = await import("@/lib/bulkDownloadSummary"); if (!(await confirmBulkDownload(tracks, group, downloadManager.getSnapshot()))) return { added: [], duplicates: [], unavailable: [], batchId: "cancelled" }; }
     // Android 8/9 only: ask for storage permission when a download starts.
     // Android 10+ publishes through MediaStore and never asks here.
     const permission = await ensureDownloadPermission();
@@ -3784,7 +3841,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return downloadManager.enqueue(tracks, group);
   };
 
-  const downloadTrack = async (track: Track, group?: DownloadGroupInfo): Promise<AuthResult> => {
+  const downloadTrack = async (track: Track, group?: DownloadGroupInfo, manifest?: Track[]): Promise<AuthResult> => {
     if (!downloadsAvailable()) {
       return { ok: false, error: "Downloads are available in the mobile app only." };
     }
@@ -3796,7 +3853,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: permission.error || "Storage permission not granted." };
     }
     if (group) {
-      await downloadCollections.registerGroup(group, [track]);
+      if (group.id === "playlist:liked-songs") {
+        const known = downloadCollections.getSnapshot().find(c => c.id === group.id);
+        if (known) await downloadCollections.registerGroup(group, [...known.trackMetas.filter(x => x.id !== track.id).map(x => ({ ...x } as Track)), track]);
+        else await downloadCollections.registerGroup(group, [track]);
+      } else await downloadCollections.registerGroup(group, manifest?.length ? manifest : [track]);
     }
     const result = await downloadManager.enqueue([track], group);
     if (result.unavailable.length > 0) {
@@ -3809,6 +3870,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!downloadManager.canRetry(id)) return false;
     void ensureDownloadPermission().then(permission => { if (permission.ok) downloadManager.retry(id); });
     return true;
+  };
+  const retryDownloads = (ids: string[]) => {
+    const eligible = ids.filter(id => downloadManager.canRetry(id));
+    if (!eligible.length) return 0;
+    void ensureDownloadPermission().then(permission => { if (permission.ok) for (const id of eligible) downloadManager.retry(id); });
+    return eligible.length;
   };
   const cancelDownload = (id: string) => downloadManager.cancel(id);
   const clearFinishedDownloads = () => downloadManager.clearFinished();
@@ -3824,7 +3891,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       await downloadManager.remove(id);
       return;
     } catch {
-      // Fall through to a local-only cleanup so the UI never gets stuck.
+      // Keep verified records visible when public-file deletion fails.
+      return;
     }
     await downloadCollections.purgeTrack(id);
     offlineIdsRef.current = new Set([...offlineIdsRef.current].filter((item) => item !== id));
@@ -3844,6 +3912,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   };
 
   /** Explicit permanent delete; kept separate from membership removal. */
+  const deleteCollectionDownloads = async (groupId: string) => {
+    downloadManager.cancelGroup(groupId);
+    const collection = downloadCollections.getSnapshot().find(c => c.id === groupId);
+    if (!collection) return;
+    const ids = collection.trackIds.filter(id => downloadManager.hasCompleted(id) && !collection.excludedTrackIds?.includes(id));
+    const unshared = await downloadCollections.releaseCollection(groupId, ids);
+    for (const id of ids) { if (unshared.includes(id)) await downloadManager.remove(id); else await downloadManager.removeGroupCopy(id,groupId); }
+  };
   const deleteDownloadedAudio = async (track: Track) => {
     await removeDownload(track);
   };
@@ -4101,7 +4177,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         djStyle: crossfadeSettings.djStyle, setDjStyle,
         djSeconds: crossfadeSettings.djSeconds, setDjSeconds,
         setPlaybackRate, setMobileExpanded, videoMode, setVideoMode, attachVideoHost, setAppQueue, moveQueueItem, playNext,
-        playTrack, playShuffledQueue, togglePlay, nextTrack, prevTrack,
+        playTrack, playShuffledQueue, togglePlay, nextTrack, prevTrack, getMiniSwipeTargets, commitMiniSwipe,
         seek, setVolume, toggleMute, toggleShuffle, toggleRepeat,
         selectSleepTimer, cancelSleepTimer,
         toggleLike, updateUser, addAvatarToCollection, removeAvatarFromCollection,
@@ -4115,9 +4191,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         downloadBatches, downloadOnline, playbackError, clearPlaybackError,
         downloadTestPlaylist: DOWNLOAD_TEST_PLAYLIST,
         downloadTestPlaylistVisible, hideDownloadTestPlaylist,
-        downloadTrack, downloadTracks, retryDownload, cancelDownload,
+        downloadTrack, downloadTracks, retryDownload, retryDownloads, cancelDownload,
         clearFinishedDownloads, removeTrackFromDownloadCollection,
-        deleteDownloadedAudio, removeDownload,
+        deleteDownloadedAudio, deleteCollectionDownloads, removeDownload,
         radioStation, radioStatus, radioError,
         playRadioStation, toggleRadioPlay, retryRadio, stopRadio, playNextRadio,
         signIn, signUp, signOut,

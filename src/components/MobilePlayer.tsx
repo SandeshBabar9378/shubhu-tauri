@@ -85,6 +85,8 @@ import { parseLRC, type LyricLine } from "@/lib/lyrics";
 import { hasNonLatinLetters } from "@/lib/transcript";
 import { loadTranscripts } from "@/lib/transcriptClient";
 import { useTranscriptEnabled } from "@/lib/transcriptPreference";
+import { loadOfflineLyricsForTrack, readSidecarRoman } from "@/lib/lyrics/offlineLyricsClient";
+import { sidecarToLyricLines } from "@/lib/lyrics/lyricsSidecar";
 import "./MobilePlayer.css";
 
 type MobileView = "player" | "lyrics" | "queue";
@@ -208,6 +210,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
     playbackError,
     clearPlaybackError,
     downloadOnline,
+    downloadRecords,
     volume,
     isMuted,
     setVolume,
@@ -273,6 +276,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
   const [transcriptions, setTranscriptions] = useState<string[]>([]);
   const [transcriptLoading, setTranscriptLoading] = useState(false);
   const [transcriptDisabled, setTranscriptDisabled] = useState(false);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
 
   // Shareable lyric card, captured when the share menu item is tapped.
   const [shareCard, setShareCard] = useState<LyricCardData | null>(null);
@@ -495,6 +499,7 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!currentTrack) return;
     let cancelled = false;
+    const trackId = currentTrack.id;
     queueMicrotask(() => {
       if (!cancelled) {
         setLyricsLoading(true);
@@ -502,9 +507,12 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
         setActiveLyric(-1);
         setTranscriptions([]);
         setTranscriptDisabled(false);
+        setTranscriptError(null);
       }
     });
 
+    const record = downloadRecords.find((entry) => entry.id === trackId);
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
     const query = new URLSearchParams({
       title: currentTrack.title,
       artist: currentTrack.artist || "",
@@ -512,43 +520,64 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
       duration: String(currentTrack.duration || 0),
     });
 
-    fetch(`/api/lyrics?${query.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (data: {
-          syncedLyrics?: string | null;
-          plainLyrics?: string | null;
-          lines?: LyricLine[];
-        } | null) => {
-          if (cancelled) return;
-          if (Array.isArray(data?.lines)) {
-            setLyricLines(cleanMobileLyricLines(data!.lines!));
-          } else if (data?.syncedLyrics) {
-            setLyricLines(cleanMobileLyricLines(parseLRC(data.syncedLyrics)));
-          } else if (data?.plainLyrics) {
-            setLyricLines(
-              cleanMobileLyricLines(
-                data.plainLyrics
-                  .split("\n")
-                  .map((text, i) => ({ time: i * 5, text: text.trim() }))
-                  .filter((line) => line.text.length > 0),
-              ),
-            );
-          }
+    (async () => {
+      // Offline sidecar first: works with no network and keeps real line times.
+      const sidecar = await loadOfflineLyricsForTrack(trackId, record);
+      if (cancelled) return;
+      const sidecarLines = sidecar ? cleanMobileLyricLines(sidecarToLyricLines(sidecar)) : [];
+      if (sidecarLines.length > 0) {
+        setLyricLines(sidecarLines);
+        const roman = readSidecarRoman(sidecar!);
+        if (roman) setTranscriptions(roman);
+        if (offline) {
           setLyricsLoading(false);
-        },
-      )
-      .catch(() => {
-        if (!cancelled) {
+          return;
+        }
+      }
+      if (offline) {
+        if (sidecarLines.length === 0) setLyricLines([]);
+        setLyricsLoading(false);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/lyrics?${query.toString()}`);
+        const data = res.ok
+          ? ((await res.json()) as {
+              syncedLyrics?: string | null;
+              plainLyrics?: string | null;
+              lines?: LyricLine[];
+            } | null)
+          : null;
+        if (cancelled) return;
+        if (Array.isArray(data?.lines) && data.lines.length > 0) {
+          setLyricLines(cleanMobileLyricLines(data.lines));
+        } else if (data?.syncedLyrics) {
+          setLyricLines(cleanMobileLyricLines(parseLRC(data.syncedLyrics)));
+        } else if (data?.plainLyrics) {
+          setLyricLines(
+            cleanMobileLyricLines(
+              data.plainLyrics
+                .split("\n")
+                .map((text, i) => ({ time: i * 5, text: text.trim() }))
+                .filter((line) => line.text.length > 0),
+            ),
+          );
+        } else if (sidecarLines.length === 0) {
           setLyricLines([]);
+        }
+        setLyricsLoading(false);
+      } catch {
+        if (!cancelled) {
+          if (sidecarLines.length === 0) setLyricLines([]);
           setLyricsLoading(false);
         }
-      });
+      }
+    })();
 
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentTrack?.id, downloadRecords]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let idx = -1;
@@ -592,14 +621,16 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
       if (!cancelled) {
         setTranscriptLoading(true);
         setTranscriptDisabled(false);
+        setTranscriptError(null);
       }
     });
 
     loadTranscripts(currentTrack.id, lyricLines.map((line) => line.text)).then(
       (result) => {
         if (cancelled) return;
-        setTranscriptions(result.transcriptions ?? []);
+        if (result.transcriptions) setTranscriptions(result.transcriptions);
         setTranscriptDisabled(result.disabled);
+        setTranscriptError(result.errorCode && !result.disabled ? result.errorMessage || "Transcription unavailable" : null);
         setTranscriptLoading(false);
       },
     );
@@ -2573,11 +2604,11 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                   </div>
                 ) : (
                   <div className="shubhu-mp-lyricsInner">
-                    {transcriptEnabled && (transcriptLoading || transcriptDisabled) && (
+                    {transcriptEnabled && (transcriptLoading || transcriptDisabled || transcriptError) && (
                       <p className="shubhu-mp-transcriptStatus">
-                        {transcriptDisabled
+                        {transcriptError || (transcriptDisabled
                           ? "Transcription unavailable — showing original lyrics"
-                          : "Loading transcript…"}
+                          : "Loading transcript…")}
                       </p>
                     )}
                     {visibleLyricLines.map(({ line, index }) => {
@@ -2589,9 +2620,11 @@ export function MobilePlayer({ onClose }: { onClose: () => void }) {
                           ? line.text
                           : transcriptions[index] || line.text
                         : line.text;
-                      // Transcript ON shows only the Roman transcript line — no
-                      // original-script (e.g. Chinese) second line underneath.
-                      const regionalLine = "";
+                      // Transcript ON: large Romanized line, medium original line
+                      // directly underneath. Transcript OFF: original only.
+                      const sameAsRoman = romanLine.trim().toLowerCase() === line.text.trim().toLowerCase();
+                      const regionalLine =
+                        transcriptEnabled && !originalIsLatin && !sameAsRoman ? line.text : "";
                       // Apple Music style: the line starts a little dull and
                       // brightens as it is sung, so the highlight always reads
                       // as a sweep instead of a hard jump.

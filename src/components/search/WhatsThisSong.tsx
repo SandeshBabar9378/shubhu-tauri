@@ -18,6 +18,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, AudioLines, Loader2, MicOff, RotateCcw, X } from "lucide-react";
+import { geminiErrorMessage, geminiFetch, GeminiKeyError } from "@/lib/gemini/geminiClient";
 import { useAppShell } from "@/context/AppShellContext";
 
 type Phase = "requesting" | "listening" | "identifying" | "nomatch" | "error";
@@ -291,19 +292,22 @@ export function WhatsThisSong({ open, variant, onClose }: WhatsThisSongProps) {
       try {
         const wavBase64 = await blobToWavBase64(blob);
         if (runId !== runIdRef.current || cancelledRef.current) return;
-        const res = await fetch("/api/whats-this-song", {
+        const res = await geminiFetch("/api/whats-this-song", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ audioBase64: wavBase64, mimeType: "audio/wav" }),
         });
         if (runId !== runIdRef.current || cancelledRef.current) return;
-        const data = (await res.json().catch(() => ({}))) as IdentifyResponse;
+        const data = (await res.json().catch(() => ({}))) as IdentifyResponse & {
+          code?: string;
+          message?: string;
+        };
         if (!res.ok) {
           setPhase("error");
           setError(
             data.error === "disabled"
-              ? "Song recognition is not available right now."
-              : "Couldn't listen right now. Please try again.",
+              ? geminiErrorMessage(data.code || "missing_shared_key", data.message)
+              : geminiErrorMessage(data.code || data.error, data.message || "Couldn't listen right now. Please try again."),
           );
           return;
         }
@@ -319,10 +323,14 @@ export function WhatsThisSong({ open, variant, onClose }: WhatsThisSongProps) {
         cancelListening();
         onCloseRef.current();
         submitSearchRef.current(query);
-      } catch {
+      } catch (err) {
         if (runId === runIdRef.current && !cancelledRef.current) {
           setPhase("error");
-          setError("Couldn't process the recording. Please try again.");
+          setError(
+            err instanceof GeminiKeyError
+              ? err.message
+              : "Couldn't process the recording. Please try again.",
+          );
         }
       }
     };

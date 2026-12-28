@@ -14,7 +14,7 @@ import {
 import { usePlayer } from "@/context/PlayerContext";
 import { CollectionDownloadButton, DownloadIndicator, DownloadActivity } from "@/components/DownloadIndicator";
 import type { DownloadGroupInfo } from "@/lib/downloadManager";
-import { downloadCompletionLabel } from "@/lib/downloadManager";
+import { downloadManager, downloadCompletionLabel } from "@/lib/downloadManager";
 import { AppShellContext } from "@/context/AppShellContext";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useArtistPalette } from "@/hooks/useArtistPalette";
@@ -128,7 +128,7 @@ export function MobileCollectionView({
   playlistId,
   downloadGroup,
 }: MobileCollectionViewProps) {
-  const { playTrack, playShuffledQueue, currentTrack, isPlaying, downloadRecords } = usePlayer();
+  const { playTrack, playShuffledQueue, currentTrack, isPlaying, downloadRecords, downloadJobs, downloadCollections, deleteCollectionDownloads } = usePlayer();
   const { mode } = useDataMode();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
   const storageByTrack = useMemo(
@@ -230,10 +230,22 @@ export function MobileCollectionView({
   );
 
   const trackCount = visibleTracks.length;
-  const resolvedMenuItems: MobileCollectionMenuItem[] = menuItems ?? [
+  const resolvedMenuItems: MobileCollectionMenuItem[] = [...(menuItems ?? [
     { label: "Play all", onClick: startPlay },
     { label: "Shuffle play", onClick: startShuffle },
-  ];
+  ] )];
+  if (downloadGroup) {
+    const id = downloadGroup.id;
+    const jobs = downloadJobs.filter(j=>j.groupId===id||j.groupIds?.includes(id));
+    const pending = jobs.filter(j=>["queued","downloading","waiting-network","paused"].includes(j.status));
+    if (pending.length) {
+      if (pending.some(j=>j.status!=="paused")) resolvedMenuItems.push({label:"Pause downloads",onClick:()=>downloadManager.pauseGroup(id)});
+      if (pending.some(j=>j.status==="paused")) resolvedMenuItems.push({label:"Resume downloads",onClick:()=>downloadManager.resumeGroup(id)});
+      if (!resolvedMenuItems.some(m=>m.label==="Cancel download")) resolvedMenuItems.push({label:"Cancel download",onClick:()=>downloadManager.cancelGroup(id)});
+    }
+    const collection = downloadCollections.find(c=>c.id===id);
+    if (collection?.trackIds.some(t=>!collection.excludedTrackIds?.includes(t)&&downloadRecords.some(r=>r.id===t))&&!resolvedMenuItems.some(m=>m.label==="Delete downloads")) resolvedMenuItems.push({label:"Delete downloads",onClick:()=>{if(window.confirm("Delete downloaded audio for this collection? Shared audio will be kept.")) void deleteCollectionDownloads(id)}});
+  }
 
   const runAction = useCallback(
     (action: () => void | string | Promise<void | string>) => {
@@ -445,7 +457,7 @@ export function MobileCollectionView({
                           )}
                         </span>
                       </button>
-                      <DownloadIndicator track={track} />
+                      <DownloadIndicator track={track} group={downloadGroup} manifest={tracks} />
                       <button
                         type="button"
                         className="shubhu-map-row-more"

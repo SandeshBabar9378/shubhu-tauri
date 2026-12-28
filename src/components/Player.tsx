@@ -33,6 +33,7 @@ import { AddToPlaylistModal } from "@/components/AddToPlaylistModal";
 import { MobilePlayer } from "@/components/MobilePlayer";
 import { RadioFooter } from "@/components/radio/RadioFooter";
 import { RadioMiniBar } from "@/components/radio/RadioMiniBar";
+import { MiniSwipeLayout } from "@/components/mobile/MiniSwipeLayout";
 import { OgMiniBar } from "@/components/mobile/OgMiniBar";
 import { useTheme } from "@/context/ThemeContext";
 
@@ -77,32 +78,7 @@ function MobileMiniBar({
   onNext: () => void;
 }) {
   return (
-    <div
-      className="shubhu-mobile-mini-bar flex items-center gap-3 rounded-[18px] px-2.5 py-2"
-      data-playing={isPlaying ? "true" : "false"}
-    >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        key={`mini-art-${cover}`}
-        src={cover}
-        alt=""
-        crossOrigin="anonymous"
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        decoding="async"
-        onError={(event) => applyStableArtworkFallback(event.currentTarget)}
-        onClick={onOpen}
-        className="shubhu-mini-art h-[46px] w-[46px] shrink-0 cursor-pointer rounded-[11px] object-cover"
-        suppressHydrationWarning
-      />
-      <button
-        type="button"
-        onClick={onOpen}
-        className="min-w-0 flex-1 cursor-pointer text-left"
-      >
-        <p key={`mini-title-${title}`} className="shubhu-mini-meta truncate text-[13.5px] font-semibold leading-tight text-white">{title}</p>
-        <p key={`mini-artist-${artist}`} className="shubhu-mini-meta mt-0.5 truncate text-[11px] leading-tight text-[var(--color-neutral-400)]">{artist}</p>
-      </button>
+    <MiniSwipeLayout cover={cover} title={title} artist={artist} onOpen={onOpen} playing={isPlaying} className="shubhu-mobile-mini-bar flex items-center gap-3 rounded-[18px] px-2.5 py-2">
       <button
         type="button"
         onClick={onToggle}
@@ -125,7 +101,7 @@ function MobileMiniBar({
       >
         <SkipForward className="h-[18px] w-[18px] fill-current" />
       </button>
-    </div>
+    </MiniSwipeLayout>
   );
 }
 

@@ -72,4 +72,23 @@ const nextConfig: NextConfig = offlineExport
       },
     };
 
+// Keep Next's built-in CSS pipeline. Only extend its nested CSS rules when
+// using the Windows Webpack fallback; a top-level CSS rule disables it.
+if (process.env.SHUBHU_WEBPACK_BUILD === "1") {
+  nextConfig.webpack = (config) => {
+    const patch = (rules: any[]) => {
+      for (const rule of rules ?? []) {
+        if (!rule || typeof rule !== "object") continue;
+        if (Array.isArray(rule.oneOf)) patch(rule.oneOf);
+        if (Array.isArray(rule.rules)) patch(rule.rules);
+        if (Array.isArray(rule.use) && rule.use.some((entry: any) =>
+          typeof entry?.loader === "string" && entry.loader.includes("postcss-loader"))) {
+          rule.use.push({ loader: require.resolve("@tailwindcss/turbopack") });
+        }
+      }
+    };
+    patch(config.module.rules);
+    return config;
+  };
+}
 export default nextConfig;

@@ -15,6 +15,8 @@
  */
 
 import { publicPublishOutcome } from "./downloadOutcome";
+import { requestDownloadsOpen } from "./shellNavigation";
+import { buildDownloadNotificationPayload } from "./downloadNotification";
 import type { Track } from "./types";
 import { getActiveAudioQuality } from "@/lib/audioQuality";
 import type { StreamQuality } from "./ytStream";
@@ -23,9 +25,18 @@ import { isValidVideoId } from "@/lib/videoId";
 import {
   getDownloadTestFileSize,
   isDownloadTestTrack,
+  isDownloadTestTrackId,
   resolveDownloadSource,
   type DownloadSource,
 } from "./testDownloadProvider";
+import { isDownloadLyricsWithSongsEnabled } from "@/lib/lyrics/offlineLyricsPrefs";
+import {
+  deleteLyricsSidecarForCopy,
+  downloadMissingLyricsForRecords,
+  removeOfflineLyricsLocal,
+  saveLyricsForDownloadedTrack,
+  type MissingLyricsSummary,
+} from "@/lib/lyrics/offlineLyricsClient";
 
 export const YOUTUBE_DOWNLOAD_SOURCE_ID = "youtube";
 
@@ -53,6 +64,8 @@ export function resolveTrackDownloadSource(track: Track): DownloadSource | null 
 
 export type DownloadStatus =
   | "queued"
+  | "paused"
+  | "waiting-network"
   | "downloading"
   | "publishing"
   | "completed"
@@ -84,6 +97,7 @@ export interface DownloadJob {
   coverUrl: string;
   duration: number;
   publicStorage?: DownloadPublicStorage;
+  publicCopies?: Record<string, DownloadPublicStorage>;
   status: DownloadStatus;
   /** Bytes received so far. Real, from the stream. */
   loaded: number;
@@ -96,6 +110,9 @@ export interface DownloadJob {
   groupIndex?: number;
   groupTotal?: number;
   batchId?: string;
+  groupIds?: string[];
+  retryCount?: number;
+  retryAt?: number;
   startedAt?: number;
   finishedAt?: number;
   /** Original source fields are retained so retry never loses provenance. */
@@ -138,6 +155,7 @@ export interface DownloadRecordMeta {
   duration?: number;
   durationMeasured?: boolean;
   publicStorage?: DownloadPublicStorage;
+  publicCopies?: Record<string, DownloadPublicStorage>;
   size: number;
   savedAt: number;
   sourceId?: string;
@@ -183,7 +201,7 @@ export function countDownloadJobs(jobs: DownloadJob[]): DownloadJobCounts {
     unavailable: 0,
   };
   for (const job of jobs) {
-    if (job.status === "queued" || job.status === "downloading" || job.status === "publishing") counts.pending++;
+    if (job.status === "queued" || job.status === "downloading" || job.status === "publishing" || job.status === "paused" || job.status === "waiting-network") counts.pending++;
     else counts[job.status]++;
   }
   return counts;
@@ -198,6 +216,7 @@ export interface DownloadCompletedRecord {
   duration?: number;
   durationMeasured?: boolean;
   publicStorage?: DownloadPublicStorage;
+  publicCopies?: Record<string, DownloadPublicStorage>;
   size: number;
   savedAt: number;
   youtubeId?: string;
@@ -218,7 +237,7 @@ const CONCURRENCY = 2;
 const MIN_VALID_AUDIO_BYTES = 1024;
 const HISTORY_LIMIT = 250;
 
-const PENDING_STATUSES: DownloadStatus[] = ["queued", "downloading", "publishing"];
+const PENDING_STATUSES: DownloadStatus[] = ["queued", "downloading", "publishing", "paused", "waiting-network"];
 const TERMINAL_STATUSES: DownloadStatus[] = ["completed", "failed", "cancelled", "unavailable"];
 
 interface QueueEntry {
@@ -240,6 +259,7 @@ function recordToMeta(record: StoredAudioRecord): DownloadRecordMeta {
     duration: record.duration,
     durationMeasured: record.durationMeasured,
     publicStorage: record.publicStorage,
+    publicCopies: record.publicCopies,
     size: record.size,
     savedAt: record.savedAt,
     sourceId: record.sourceId,
@@ -337,6 +357,12 @@ interface NativeDownloadBridge {
   finishPublicPublish?(jobId: string): string;
   cancelPublicPublish?(jobId: string): string;
   getDownloadPermissionStatus?(): string;
+  getDownloadNetwork?(): string;
+  setDownloadNetworkPolicy?(policy: string): void;
+  setDownloadCollection?(jobId: string, folder: string): void;
+  deleteManagedDownload?(uri: string, path: string): string;
+  setDownloadQueueState?(json: string): void;
+  consumeDownloadAction?(): string;
 }
 
 interface NativeDownloadState {
@@ -568,7 +594,144 @@ async function downloadViaNativeBridge(opts: {
   return { chunks, mimeType, received };
 }
 
+export type DownloadNetworkPolicy = "wifi" | "cellular" | "both";
+export function getDownloadNetworkPolicy(): DownloadNetworkPolicy {
+  try { const value = window.localStorage.getItem("shubhu_download_network"); return value === "wifi" || value === "cellular" ? value : "both"; } catch { return "both"; }
+}
+export function setDownloadNetworkPolicy(value: DownloadNetworkPolicy) {
+  window.localStorage.setItem("shubhu_download_network", value);
+  downloadManager.networkChanged();
+}
+export function networkAllowed(policy: DownloadNetworkPolicy, transport: string): boolean {
+  return transport !== "offline" && (policy === "both" || transport === policy);
+}
+const QUEUE_KEY = "shubhu_download_queue_v2";
+const MAX_RETRIES = 3;
 class DownloadManager {
+  private activeEntries = new Map<string, QueueEntry>();
+  private groups = new Map<string, Set<string>>();
+  private groupInfo = new Map<string, DownloadGroupInfo>();
+  private pausedGroups = new Set<string>();
+  private manuallyPaused = new Set<string>();
+  private interrupted = new Set<string>();
+  private lastPersist = "";
+  private lastNotification = "";
+  private notificationIds = new Set<string>();
+  private notificationFinished = false;
+  private lastNetworkState = "";
+  private transport(): string {
+    try { const transport = getNativeDownloadBridge()?.getDownloadNetwork?.(); if (transport) return transport; } catch {}
+    if (!this.online) return "offline";
+    return "unknown";
+  }
+  private allowed(): boolean { return networkAllowed(getDownloadNetworkPolicy(), this.transport()); }
+  private groupKey(group?: DownloadGroupInfo) { return group?.id ?? "@single"; }
+  private registerRequest(id: string, group?: DownloadGroupInfo) {
+    if (group) this.groupInfo.set(group.id, group);
+    const owners = this.groups.get(id) ?? new Set<string>();
+    owners.add(this.groupKey(group)); this.groups.set(id, owners);
+    const job = this.jobs.get(id); if (job) job.groupIds = [...owners];
+  }
+  private hasRunnableOwner(id: string) {
+    return !this.manuallyPaused.has(id) && [...(this.groups.get(id) ?? new Set(["@single"]))].some(g => !this.pausedGroups.has(g));
+  }
+  private persistQueue() {
+    if (!this.hydrated) return;
+    try {
+      const entries = [...this.queue, ...this.activeEntries.values()];
+      const state = JSON.stringify({ jobs: this.order.map(id => this.jobs.get(id)).filter(Boolean).map(j => ({ ...j, loaded: j?.status === "downloading" ? 0 : j?.loaded })), entries, groups: [...this.groups].map(([id, owners]) => [id, [...owners]]), groupInfo: [...this.groupInfo], pausedGroups: [...this.pausedGroups], manuallyPaused: [...this.manuallyPaused], batches: [...this.batches.values()], notificationIds: [...this.notificationIds], notificationFinished: this.notificationFinished });
+      if (state !== this.lastPersist) { window.localStorage.setItem(QUEUE_KEY, state); this.lastPersist = state; }
+    } catch {}
+  }
+  private restoreQueue() {
+    try {
+      const raw = window.localStorage.getItem(QUEUE_KEY); if (!raw) return;
+      const data = JSON.parse(raw);
+      for (const [id, owners] of data.groups ?? []) this.groups.set(id, new Set(owners));
+      this.groupInfo = new Map(data.groupInfo ?? []);
+      this.pausedGroups = new Set(data.pausedGroups ?? []);
+      this.manuallyPaused = new Set(data.manuallyPaused ?? []);
+      this.notificationIds = new Set(Array.isArray(data.notificationIds) ? data.notificationIds : []);
+      this.notificationFinished = Boolean(data.notificationFinished);
+      for (const batch of data.batches ?? []) { this.batches.set(batch.id, batch); this.batchOrder.push(batch.id); }
+      for (const job of data.jobs ?? []) {
+        if (this.jobs.has(job.id)) continue;
+        if (job.status === "downloading" || job.status === "publishing") job.status = "queued";
+        this.jobs.set(job.id, job); this.order.push(job.id);
+      }
+      for (const entry of data.entries ?? []) {
+        const job = this.jobs.get(entry.track.id);
+        if (!job || !PENDING_STATUSES.includes(job.status) || this.queue.some(e => e.track.id === job.id)) continue;
+        if (this.records.has(job.id)) {
+          if (!this.needsPublicRecovery(this.records.get(job.id)!) && !this.needsGroupCopy(this.records.get(job.id)!,entry.group)) { this.markTerminal(job, "completed"); continue; }
+          entry.recover = true;
+        }
+        this.tracks.set(job.id, entry.track); this.queue.push(entry);
+        if (job.retryAt && job.retryAt > Date.now()) setTimeout(() => this.pump(), job.retryAt - Date.now());
+      }
+    } catch {}
+  }
+  networkChanged = () => {
+    getNativeDownloadBridge()?.setDownloadNetworkPolicy?.(getDownloadNetworkPolicy());
+    const allowed = this.allowed();
+    const networkState = this.transport() + ":" + getDownloadNetworkPolicy();
+    let changed = this.lastNetworkState !== networkState; this.lastNetworkState = networkState;
+    for (const [id, controller] of this.controllers) {
+      if (!allowed && !this.finalizing.has(id)) { this.offlineInterrupted.add(id); controller.abort(); }
+    }
+    for (const job of this.jobs.values()) {
+      if (job.status === "queued" && !allowed && !this.queue.find(e => e.track.id === job.id)?.recover) { job.status = "waiting-network"; changed=true; }
+      if (job.status === "waiting-network" && allowed) { job.status = this.hasRunnableOwner(job.id) ? "queued" : "paused"; changed=true; }
+    }
+    if (changed) this.emit(); this.pump();
+  };
+  pause(id: string): boolean {
+    const job = this.jobs.get(id);
+    if (!job || !PENDING_STATUSES.includes(job.status) || this.finalizing.has(id)) return false;
+    this.manuallyPaused.add(id); this.suspend(id); return true;
+  }
+  private suspend(id: string) {
+    const job = this.jobs.get(id); if (!job || this.finalizing.has(id) || !PENDING_STATUSES.includes(job.status)) return;
+    job.status = "paused"; job.error = undefined;
+    if (this.controllers.has(id)) { this.interrupted.add(id); this.controllers.get(id)?.abort(); }
+    this.emit(); this.pump();
+  }
+  resume(id: string): boolean {
+    const job = this.jobs.get(id); if (!job || job.status !== "paused") return false;
+    this.manuallyPaused.delete(id);
+    for (const group of this.groups.get(id) ?? []) this.pausedGroups.delete(group);
+    job.status = "queued"; job.retryAt = undefined; this.emit(); this.networkChanged(); return true;
+  }
+  pauseAll() { for (const job of this.jobs.values()) if (job.status !== "paused") this.pause(job.id); }
+  resumeAll() { for (const job of this.jobs.values()) if (job.status === "paused") this.resume(job.id); }
+  pauseGroup(groupId: string) {
+    this.pausedGroups.add(groupId);
+    for (const [id, owners] of this.groups) if (owners.has(groupId) && !this.hasRunnableOwner(id)) this.suspend(id);
+    this.emit();
+  }
+  resumeGroup(groupId: string) {
+    this.pausedGroups.delete(groupId);
+    for (const [id, owners] of this.groups) if (owners.has(groupId) && this.hasRunnableOwner(id)) {
+      if (this.jobs.get(id)?.status === "paused") this.jobs.get(id)!.status = "queued";
+      else { const record=this.records.get(id),group=this.groupInfo.get(groupId); if(record&&group&&this.needsGroupCopy(record,group)&&!PENDING_STATUSES.includes(this.jobs.get(id)?.status as DownloadStatus)) this.queueRecovery(this.recordTrack(record),record,this.createBatch([this.recordTrack(record)],group),group); }
+    }
+    this.emit(); this.networkChanged();
+  }
+  cancelGroup(groupId: string) {
+    const cancelled:string[]=[];
+    this.pausedGroups.delete(groupId);
+    for (const [id, owners] of this.groups) {
+      if (!owners.has(groupId)) continue;
+      const job = this.jobs.get(id);
+      if (!job || !PENDING_STATUSES.includes(job.status) || this.finalizing.has(id)) continue;
+      cancelled.push(id); owners.delete(groupId); job.groupIds = [...owners];
+      if (!owners.size) this.cancel(id);
+      else if (!this.hasRunnableOwner(id)) this.suspend(id);
+    }
+    for(const listener of this.groupCancelledListeners) listener(groupId,cancelled);
+    this.emit();
+  }
+
   private jobs = new Map<string, DownloadJob>();
   /** Full original tracks, retained so retry keeps every source field. */
   private tracks = new Map<string, Track>();
@@ -579,10 +742,15 @@ class DownloadManager {
   private queue: QueueEntry[] = [];
   private controllers = new Map<string, AbortController>();
   private running = new Set<string>();
+  /** Monotonic run token per job; invalidated on cancel/retry so an aborted
+   *  worker can never overwrite a newer queued/retried job state. */
+  private runTokens = new Map<string, number>();
+  private runSequence = 0;
   private finalizing = new Set<string>();
   /** Jobs aborted because connectivity was lost, not because the user cancelled. */
   private offlineInterrupted = new Set<string>();
   private completedListeners = new Set<CompletedListener>();
+  private groupCancelledListeners = new Set<(id:string, tracks:string[])=>void>();
   private removedListeners = new Set<RemovedListener>();
   private snapshotListeners = new Set<SnapshotListener>();
   private online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
@@ -594,6 +762,8 @@ class DownloadManager {
     this.snapshotListeners.add(listener);
     return () => this.snapshotListeners.delete(listener);
   }
+
+  onGroupCancelled(listener:(id:string,tracks:string[])=>void):()=>void { this.groupCancelledListeners.add(listener); return ()=>{this.groupCancelledListeners.delete(listener)}; }
 
   onCompleted(listener: CompletedListener): () => void {
     this.completedListeners.add(listener);
@@ -621,6 +791,24 @@ class DownloadManager {
   }
 
   private emit() {
+    try {
+      const jobs = this.getSnapshot().jobs;
+      const pending = jobs.filter(j => PENDING_STATUSES.includes(j.status));
+      if (pending.length && this.notificationFinished) {
+        // New download work always starts a fresh notification generation.
+        this.notificationIds.clear();
+        this.notificationFinished = false;
+      }
+      for (const job of pending) this.notificationIds.add(job.id);
+      const payload = buildDownloadNotificationPayload(jobs, this.notificationIds);
+      const json = JSON.stringify(payload);
+      if (json !== this.lastNotification) {
+        getNativeDownloadBridge()?.setDownloadQueueState?.(json);
+        this.lastNotification = json;
+      }
+      if (!pending.length && this.notificationIds.size) this.notificationFinished = true;
+    } catch {}
+    this.persistQueue();
     if (this.snapshotListeners.size === 0) return;
     const snapshot = this.getSnapshot();
     for (const listener of this.snapshotListeners) {
@@ -640,6 +828,53 @@ class DownloadManager {
     return this.hydratePromise;
   }
 
+  /** Automatically saves lyrics next to the downloaded audio when enabled. */
+  private async attachLyrics(record: DownloadCompletedRecord | DownloadRecordMeta): Promise<void> {
+    if (!isDownloadLyricsWithSongsEnabled() || record.isPodcast || isDownloadTestTrackId(record.id)) return;
+    try {
+      await saveLyricsForDownloadedTrack({
+        id: record.id,
+        title: record.title || record.id,
+        artist: record.artist || "",
+        album: record.album || "",
+        duration: record.duration || 0,
+        youtubeId: record.youtubeId,
+        isPodcast: record.isPodcast,
+        isTest: isDownloadTestTrackId(record.id),
+        publicStorage: record.publicStorage,
+        publicCopies: record.publicCopies,
+      });
+    } catch {
+      // Lyrics failures never block or fail the audio download.
+    }
+  }
+
+  /** Settings → Downloads: fetch missing lyrics without re-downloading audio. */
+  async downloadMissingLyrics(
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<MissingLyricsSummary> {
+    await this.hydrate();
+    const records = [...this.records.values()].map((record) => ({
+      id: record.id,
+      title: record.title || record.id,
+      artist: record.artist || "",
+      album: record.album || "",
+      duration: record.duration || 0,
+      youtubeId: record.youtubeId,
+      isPodcast: record.isPodcast ?? record.groupKind === "podcast",
+      isTest: isDownloadTestTrackId(record.id),
+      publicStorage: record.publicStorage,
+      publicCopies: record.publicCopies,
+    }));
+    return downloadMissingLyricsForRecords(records, { onProgress });
+  }
+
+  private needsGroupCopy(record: DownloadRecordMeta, group?: DownloadGroupInfo): boolean {
+    return Boolean(group && getNativeDownloadBridge()?.setDownloadCollection && record.publicCopies?.[group.id]?.status !== "published");
+  }
+  private legacyGroup(record: DownloadRecordMeta): DownloadGroupInfo | undefined {
+    return record.groupKind && record.groupTitle ? { id:record.groupId || record.groupKind+":"+record.groupTitle, kind:record.groupKind,title:record.groupTitle,index:record.groupIndex,total:record.groupTotal } : undefined;
+  }
   private needsPublicRecovery(record: DownloadRecordMeta): boolean {
     return Boolean(getNativeDownloadBridge()?.beginPublicPublish) && record.publicStorage?.status !== "published";
   }
@@ -649,9 +884,11 @@ class DownloadManager {
   }
 
   private queueRecovery(track: Track, record: DownloadRecordMeta, batchId: string, group?: DownloadGroupInfo) {
+    this.registerRequest(track.id, group);
     const job = this.ensureJob(track, group, batchId);
+    job.groupIds = [...(this.groups.get(track.id) ?? [])];
     job.batchId = batchId;
-    job.status = "queued";
+    job.status = this.hasRunnableOwner(track.id) ? "queued" : "paused";
     job.publicStorage = record.publicStorage ?? { status: "app-only" };
     job.loaded = record.size;
     job.total = record.size;
@@ -673,9 +910,12 @@ class DownloadManager {
       }
     } catch { return; }
     for (const record of this.records.values()) {
-      if (!this.needsPublicRecovery(record) || PENDING_STATUSES.includes(this.jobs.get(record.id)?.status as DownloadStatus)) continue;
+      const group = this.legacyGroup(record);
+      // Recover missing public copies and copy older flat group downloads into
+      // the collection folder. Never remove the original verified file.
+      if (!(this.needsPublicRecovery(record) || this.needsGroupCopy(record,group)) || PENDING_STATUSES.includes(this.jobs.get(record.id)?.status as DownloadStatus) || this.manuallyPaused.has(record.id) || this.jobs.get(record.id)?.status === "cancelled") continue;
       const track = this.recordTrack(record);
-      this.queueRecovery(track, record, this.createBatch([track]));
+      this.queueRecovery(track, record, this.createBatch([track],group),group);
     }
     this.emit();
     this.pump();
@@ -696,18 +936,31 @@ class DownloadManager {
           await delay(0);
         }
       }
-      const publicStorage = await publishViaNativeBridge({ bridge, jobId: job.id, title: job.title,
+      bridge.setDownloadCollection?.(job.id, entry.group?.title ?? "");
+      const published = await publishViaNativeBridge({ bridge, jobId: job.id, title: job.title,
         mimeType: record.mimeType, chunks: chunks(), received: record.size });
-      await updateAudioMetadata(job.id, record.savedAt, { publicStorage });
+      const publicCopies = { ...record.publicCopies };
+      // Old databases may have one verified file rather than a copy map.
+      // Keep its reference on migration, even if publishing the new copy fails.
+      if (record.publicStorage?.status === "published" && record.publicStorage.uri && !Object.values(publicCopies).some(copy=>copy.uri===record.publicStorage?.uri)) {
+        publicCopies["@legacy"] = record.publicStorage;
+      }
+      publicCopies[entry.group?.id ?? "@single"] = published;
+      const publicStorage = published.status === "published" ? published : record.publicStorage?.status === "published" ? record.publicStorage : published;
+      await updateAudioMetadata(job.id, record.savedAt, { publicStorage, publicCopies });
       if (this.records.get(job.id)?.savedAt === record.savedAt) {
-        this.records.set(job.id, { ...recordToMeta(record), publicStorage });
+        this.records.set(job.id, { ...recordToMeta(record), publicStorage, publicCopies });
       }
       job.publicStorage = publicStorage;
-      this.markTerminal(job, publicStorage.status === "published" ? "completed" : "failed", record.size, record.size,
-        publicStorage.status === "published" ? undefined : "Saved offline; public copy failed. Retry publishing.");
+      this.markTerminal(job, published.status === "published" ? "completed" : "failed", record.size, record.size,
+        published.status === "published" ? undefined : "Saved offline; public copy failed. Retry publishing.");
+      const recoveredRecord = { ...recordToMeta(record), publicStorage, publicCopies };
+      void this.attachLyrics(recoveredRecord);
+      if (entry.group) for (const listener of this.completedListeners) await listener({ ...recoveredRecord, groupId: entry.group.id, groupKind: entry.group.kind, groupTitle: entry.group.title });
     } catch (err) {
       this.markTerminal(job, "failed", job.loaded, job.total, classifyError(err));
     } finally {
+      this.activeEntries.delete(job.id);
       this.finalizing.delete(job.id);
       this.running.delete(job.id);
       this.emit();
@@ -728,8 +981,26 @@ class DownloadManager {
     } catch {
       // Storage may be unavailable (private mode); downloads will report it.
     }
+    this.restoreQueue();
     this.hydrated = true;
-    this.emit();
+    this.networkChanged();
+    const bridge = getNativeDownloadBridge();
+    if (bridge?.getDownloadNetwork || bridge?.consumeDownloadAction) {
+      const poll = () => {
+        this.networkChanged();
+        try {
+          const action = getNativeDownloadBridge()?.consumeDownloadAction?.();
+          if (action === "pause") this.pauseAll();
+          else if (action === "resume") this.resumeAll();
+          else if (action === "cancel") this.cancelAll();
+          else if (action === "retry") this.retryCancelledForNotification();
+          else if (action === "open") requestDownloadsOpen(window);
+        } catch {}
+      };
+      // Consume a cold-start launch intent as soon as the queue is restored.
+      poll();
+      setInterval(poll, 500);
+    }
     // Wait until initial UI hydration finishes; process stored blobs in the same bounded queue.
     setTimeout(() => this.scheduleRecovery(), 1500);
   }
@@ -737,20 +1008,12 @@ class DownloadManager {
   private handleOnline = () => {
     this.online = true;
     this.emit();
-    // Queued work waits for connectivity instead of failing immediately.
-    this.pump();
+    this.networkChanged();
   };
 
   private handleOffline = () => {
     this.online = false;
-    // Stop active byte streams immediately so a network drop is reported as a
-    // failed, retryable download instead of hanging or writing a partial file.
-    for (const [id, controller] of this.controllers) {
-      if (this.finalizing.has(id)) continue;
-      this.offlineInterrupted.add(id);
-      controller.abort();
-    }
-    this.emit();
+    this.networkChanged();
   };
 
   async refreshFromStorage(): Promise<void> {
@@ -857,6 +1120,7 @@ class DownloadManager {
 
   // ── Queueing ─────────────────────────────────────────────────────────────
   async enqueue(tracks: Track[], group?: DownloadGroupInfo): Promise<EnqueueResult> {
+    await this.hydrate();
     const emptyBatchId = tracks.length > 0 ? this.createBatch(tracks, group) : "empty";
     if (!tracks.length) {
       return { added: [], duplicates: [], unavailable: [], batchId: emptyBatchId };
@@ -878,19 +1142,27 @@ class DownloadManager {
       this.tracks.set(track.id, track);
       const record = this.records.get(track.id);
       const existing = this.jobs.get(track.id);
+      this.registerRequest(track.id, group);
       if (
         existing &&
         PENDING_STATUSES.includes(existing.status)
       ) {
+        if (existing.status === "paused" && this.hasRunnableOwner(track.id)) existing.status = "queued";
         result.duplicates.push(track.id);
         batch.duplicates++;
         return;
       }
       if (record) {
-        if (this.needsPublicRecovery(record)) {
+        if (this.needsPublicRecovery(record) || this.needsGroupCopy(record, group)) {
           this.queueRecovery(track, record, batch.id, group);
           result.added.push(track.id);
-        } else { result.duplicates.push(track.id); batch.duplicates++; }
+        } else {
+          result.duplicates.push(track.id);
+          batch.duplicates++;
+          // A song added to another collection can copy lyrics into that folder.
+          void this.attachLyrics(record);
+          if (group) for (const listener of this.completedListeners) void Promise.resolve(listener({ ...record, groupId: group.id, groupKind: group.kind, groupTitle: group.title })).catch(() => {});
+        }
         return;
       }
       if (!resolveTrackDownloadSource(track)) {
@@ -909,7 +1181,9 @@ class DownloadManager {
       }
 
       const job = this.ensureJob(track, group, batch.id);
-      job.status = "queued";
+      job.groupIds = [...(this.groups.get(track.id) ?? [])];
+      job.status = this.hasRunnableOwner(track.id) ? "queued" : "paused";
+      job.retryCount = 0; job.retryAt = undefined;
       job.loaded = 0;
       job.total = getDownloadTestFileSize(track.id) ?? track.fileSize ?? 0;
       job.error = undefined;
@@ -928,7 +1202,7 @@ class DownloadManager {
 
     this.checkBatch(batch);
     this.emit();
-    this.pump();
+    this.networkChanged();
     return result;
   }
 
@@ -980,18 +1254,76 @@ class DownloadManager {
     }
   }
 
-  cancel(id: string): boolean {
+  private cancelJob(id: string): boolean {
     const job = this.jobs.get(id);
     if (!job || this.finalizing.has(id) || !PENDING_STATUSES.includes(job.status)) return false;
     this.queue = this.queue.filter((entry) => entry.track.id !== id);
+    this.manuallyPaused.delete(id);
+    // Keep collection ownership (`groups`) so a retry can publish all copies
+    // and no other collection using this track is affected by the cancel.
     const nativeBridge = getNativeDownloadBridge();
     if (nativeBridge) {
-      try { nativeBridge.cancelDownload(id); } catch { /* bridge closed */ }
+      try { nativeBridge.cancelDownload?.(id); } catch { /* bridge closed */ }
     }
+    this.runTokens.delete(id);
     this.controllers.get(id)?.abort();
     this.markTerminal(job, "cancelled", job.loaded, job.total, "Download cancelled.");
+    return true;
+  }
+
+  cancel(id: string): boolean {
+    const cancelled = this.cancelJob(id);
+    if (!cancelled) return false;
     this.emit();
     this.pump();
+    return true;
+  }
+
+  /**
+   * Cancels every unfinished (active, queued, waiting, paused) download while
+   * preserving completed downloads, collection ownership and the containing
+   * group metadata so cancelled records can be retried later. Never restarts
+   * cancelled work automatically.
+   */
+  cancelAll(): string[] {
+    const cancelled: string[] = [];
+    for (const job of [...this.jobs.values()]) {
+      if (this.cancelJob(job.id)) cancelled.push(job.id);
+    }
+    if (cancelled.length) {
+      this.pausedGroups.clear();
+      this.emit();
+      this.pump();
+    }
+    return cancelled;
+  }
+
+  /** Notification "Retry": only cancelled downloads in the current notification batch. */
+  retryCancelledForNotification(): string[] {
+    const ids = [...this.notificationIds].filter((id) => {
+      const job = this.jobs.get(id);
+      return job?.status === "cancelled" && this.canRetry(id);
+    });
+    const retried: string[] = [];
+    for (const id of ids) if (this.retry(id)) retried.push(id);
+    return retried;
+  }
+
+  /**
+   * Removes only the cancelled queue record. Stored audio and other
+   * collections using the same track are untouched.
+   */
+  removeCancelledRecord(id: string): boolean {
+    const job = this.jobs.get(id);
+    if (!job || job.status !== "cancelled" || this.finalizing.has(id)) return false;
+    this.queue = this.queue.filter((entry) => entry.track.id !== id);
+    this.manuallyPaused.delete(id);
+    this.detachFromBatch(job);
+    this.jobs.delete(id);
+    this.tracks.delete(id);
+    this.order = this.order.filter((entry) => entry !== id);
+    this.notificationIds.delete(id);
+    this.emit();
     return true;
   }
 
@@ -999,17 +1331,23 @@ class DownloadManager {
     const job = this.jobs.get(id);
     if (job && PENDING_STATUSES.includes(job.status)) return false;
     const record = this.records.get(id);
-    return record ? this.needsPublicRecovery(record) : Boolean(job && resolveTrackDownloadSource(job as Track));
+    return record ? this.needsPublicRecovery(record) || this.needsGroupCopy(record,job?.groupId ? this.groupInfo.get(job.groupId) ?? this.legacyGroup(record) : this.legacyGroup(record)) : Boolean(job && resolveTrackDownloadSource(job as Track));
   }
 
   retry(id: string): boolean {
     const job = this.jobs.get(id);
     if (job && PENDING_STATUSES.includes(job.status)) return false;
+    // Retrying explicitly clears every pause flag that could block this track.
+    this.manuallyPaused.delete(id);
+    const knownOwners = this.groups.get(id);
+    for (const groupId of knownOwners ?? []) this.pausedGroups.delete(groupId);
+    if (job?.groupId) this.pausedGroups.delete(job.groupId);
     const record = this.records.get(id);
     if (record) {
-      if (!this.needsPublicRecovery(record)) return false;
+      const group = job?.groupId ? this.groupInfo.get(job.groupId) ?? this.legacyGroup(record) : this.legacyGroup(record);
+      if (!this.needsPublicRecovery(record) && !this.needsGroupCopy(record,group)) return false;
       const track = this.recordTrack(record);
-      this.queueRecovery(track, record, this.createBatch([track]));
+      this.queueRecovery(track, record, this.createBatch([track],group),group);
       this.emit(); this.pump(); return true;
     }
     if (!job) return false;
@@ -1035,7 +1373,22 @@ class DownloadManager {
       batch.successful = true;
     }
 
-    job.status = "queued";
+    const hasKnownOwners = knownOwners !== undefined;
+    if (knownOwners && knownOwners.size > 0) {
+      for (const groupId of knownOwners) {
+        const info = this.groupInfo.get(groupId);
+        if (info) this.registerRequest(id, info);
+      }
+      job.groupIds = [...knownOwners];
+    } else if (!hasKnownOwners && job.groupId && job.groupKind) {
+      // Legacy queue entries saved before ownership was persisted separately.
+      this.registerRequest(id, { id: job.groupId, kind: job.groupKind, title: job.groupTitle || "" });
+    }
+    const retryGroup = (!hasKnownOwners || (knownOwners?.size ?? 0) > 0) && job.groupId && job.groupKind
+      ? { kind: job.groupKind, id: job.groupId, title: job.groupTitle || "", index: job.groupIndex, total: job.groupTotal }
+      : undefined;
+    job.status = this.allowed() ? "queued" : "waiting-network";
+    job.retryCount = 0; job.retryAt = undefined;
     job.error = undefined;
     job.loaded = 0;
     job.total = getDownloadTestFileSize(id) ?? job.total;
@@ -1062,18 +1415,10 @@ class DownloadManager {
           quality: job.quality,
         } as Track & { quality?: StreamQuality };
     this.tracks.set(id, track);
+    this.runTokens.delete(id);
     this.queue.push({
       track,
-      group:
-        job.groupKind && job.groupId && job.groupTitle
-          ? {
-              kind: job.groupKind,
-              id: job.groupId,
-              title: job.groupTitle,
-              index: job.groupIndex,
-              total: job.groupTotal,
-            }
-          : undefined,
+      group: retryGroup,
       groupIndex: job.groupIndex,
       groupTotal: job.groupTotal,
       batchId: job.batchId ?? "retry",
@@ -1081,6 +1426,20 @@ class DownloadManager {
     this.emit();
     this.pump();
     return true;
+  }
+
+  async removeGroupCopy(id: string, groupId: string): Promise<void> {
+    const record = this.records.get(id); const copy = record?.publicCopies?.[groupId];
+    if (!record || !copy || !record.publicCopies) return;
+    const copies = { ...record.publicCopies }; delete copies[groupId];
+    if (copy.status === "published" && copy.uri && copy.path && !Object.values(copies).some(c => c.uri === copy.uri)) {
+      const raw = getNativeDownloadBridge()?.deleteManagedDownload?.(copy.uri,copy.path); if (!raw || !parseNativeJson(raw).ok) throw new Error("Could not delete collection copy");
+      // Delete only this collection copy's managed lyrics; other copies stay.
+      deleteLyricsSidecarForCopy(copy);
+    }
+    const publicStorage = record.publicStorage?.uri === copy.uri ? Object.values(copies).find(c=>c.status==="published") ?? {status:"app-only" as const} : record.publicStorage;
+    await updateAudioMetadata(id,record.savedAt,{publicStorage,publicCopies:copies});
+    this.records.set(id,{...record,publicCopies:copies,publicStorage}); this.groups.get(id)?.delete(groupId); this.emit();
   }
 
   async remove(id: string): Promise<void> {
@@ -1092,12 +1451,25 @@ class DownloadManager {
     this.controllers.delete(id);
     this.running.delete(id);
     this.jobs.delete(id);
+    this.groups.delete(id); this.manuallyPaused.delete(id);
     this.tracks.delete(id);
     this.order = this.order.filter((entry) => entry !== id);
     try {
+      const record = this.records.get(id);
+      const copies = new Map([record?.publicStorage, ...Object.values(record?.publicCopies ?? {})].filter((x): x is DownloadPublicStorage => !!x && x.status === "published" && !!x.uri && !!x.path).map(x=>[x.uri,x]));
+      for (const storage of copies.values()) {
+        const bridge = getNativeDownloadBridge();
+        const raw = bridge?.deleteManagedDownload?.(storage.uri!, storage.path!);
+        if (bridge?.deleteManagedDownload && (!raw || !parseNativeJson(raw).ok)) throw new Error("Could not delete public copy");
+        deleteLyricsSidecarForCopy(storage);
+      }
       await audioStorage.remove(id);
+      removeOfflineLyricsLocal(id);
       this.records.delete(id);
-    } finally {
+    } catch (error) {
+      this.emit(); throw error;
+    }
+    {
       this.emit();
       for (const listener of this.removedListeners) {
         try {
@@ -1141,6 +1513,7 @@ class DownloadManager {
     for (const controller of this.controllers.values()) controller.abort();
     this.controllers.clear();
     this.queue = [];
+    this.groups.clear(); this.groupInfo.clear(); this.notificationIds.clear(); this.notificationFinished = false; this.manuallyPaused.clear(); this.pausedGroups.clear(); this.activeEntries.clear();
     this.running.clear();
     this.jobs.clear();
     this.tracks.clear();
@@ -1154,12 +1527,13 @@ class DownloadManager {
   // ── Worker ───────────────────────────────────────────────────────────────
   private pump() {
     while (this.running.size < CONCURRENCY && this.queue.length > 0) {
-      const next = this.queue.findIndex(entry => !this.running.has(entry.track.id) && (this.online || entry.recover));
+      const next = this.queue.findIndex(entry => { const job = this.jobs.get(entry.track.id); return !this.running.has(entry.track.id) && job?.status === "queued" && (!job.retryAt || job.retryAt <= Date.now()) && this.hasRunnableOwner(entry.track.id) && (this.allowed() || entry.recover); });
       if (next < 0) break;
       const [entry] = this.queue.splice(next, 1);
       if (this.running.has(entry.track.id)) continue;
       const job = this.jobs.get(entry.track.id);
       if (!job || job.status !== "queued") continue;
+      this.activeEntries.set(job.id, entry);
       if (entry.recover) void this.runRecovery(entry, job);
       else void this.run(entry, job);
     }
@@ -1179,16 +1553,19 @@ class DownloadManager {
       this.pump();
       return;
     }
-    if (!this.online) {
-      job.status = "queued";
+    if (!this.allowed()) {
+      job.status = "waiting-network";
       this.queue.unshift(entry);
       this.emit();
       return;
     }
 
     const controller = new AbortController();
+    const runToken = ++this.runSequence;
+    this.runTokens.set(job.id, runToken);
     this.offlineInterrupted.delete(job.id);
     this.controllers.set(job.id, controller);
+    const timeout = setTimeout(() => { if (!this.finalizing.has(job.id)) controller.abort(new Error("Download timeout")); }, 120000);
     this.running.add(job.id);
     job.status = "downloading";
     job.loaded = 0;
@@ -1199,6 +1576,7 @@ class DownloadManager {
     const isYoutubeSource = source.sourceId === YOUTUBE_DOWNLOAD_SOURCE_ID;
     const downloadVideoId = entry.track.youtubeId || (isValidVideoId(entry.track.id) ? entry.track.id : "");
     const androidBridge = getNativeDownloadBridge();
+    androidBridge?.setDownloadCollection?.(job.id, entry.group?.title ?? "");
     const nativeBridge = isYoutubeSource && downloadVideoId ? androidBridge : null;
     let nativeNeedsCleanup = false;
     const discardNative = () => {
@@ -1237,7 +1615,7 @@ class DownloadManager {
           nativeDone = true;
         } catch (nativeErr) {
           discardNative();
-          if (controller.signal.aborted) throw nativeErr;
+          if (controller.signal.aborted || !this.allowed()) { if(!this.allowed()) this.offlineInterrupted.add(job.id); throw nativeErr; }
           // Native path failed: fall through to the server relay below.
           console.warn("[Downloads] Native download failed; trying server relay", nativeErr);
         }
@@ -1258,7 +1636,7 @@ class DownloadManager {
             // The error body was not JSON; use the generic message below.
           }
           throw new Error(
-            detail ||
+            detail ? `${detail} (HTTP ${response.status})` :
               (response.status === 404
                 ? "The audio file was not found."
                 : `The audio source refused the download (${response.status}).`),
@@ -1315,6 +1693,9 @@ class DownloadManager {
       if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
       if (measuredDuration !== undefined) job.duration = measuredDuration;
       this.finalizing.add(job.id);
+      const runnableOwners = [...(this.groups.get(job.id) ?? [])].filter(g=>!this.pausedGroups.has(g));
+      const primary = runnableOwners.includes(entry.group?.id ?? "@single") ? entry.group?.id ?? "@single" : runnableOwners[0];
+      if(primary) { entry.group=this.groupInfo.get(primary); androidBridge?.setDownloadCollection?.(job.id,entry.group?.title??""); }
       job.status = "publishing";
       job.total = received;
       job.loaded = received;
@@ -1369,8 +1750,16 @@ class DownloadManager {
           : undefined;
       if (nativeDone) nativeNeedsCleanup = false;
       job.publicStorage = publicStorage;
+      const publicCopies: Record<string, DownloadPublicStorage> = {};
       if (publicStorage) {
-        await updateAudioMetadata(job.id, savedAt, { publicStorage }).catch(() => {});
+        publicCopies[entry.group?.id ?? "@single"] = publicStorage;
+        if (androidBridge?.setDownloadCollection) for (const groupId of this.groups.get(job.id) ?? []) {
+          if (this.pausedGroups.has(groupId)) continue;
+          if (groupId === (entry.group?.id ?? "@single")) continue;
+          androidBridge.setDownloadCollection(job.id, this.groupInfo.get(groupId)?.title ?? "");
+          publicCopies[groupId] = await publishViaNativeBridge({ bridge: androidBridge, jobId:job.id,title:job.title,mimeType:contentType,chunks,received });
+        }
+        await updateAudioMetadata(job.id, savedAt, { publicStorage, publicCopies }).catch(() => {});
       }
       if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
 
@@ -1383,6 +1772,7 @@ class DownloadManager {
         duration: job.duration,
         durationMeasured: measuredDuration !== undefined,
         publicStorage,
+        publicCopies,
         size: received,
         savedAt,
         youtubeId: job.youtubeId,
@@ -1398,25 +1788,36 @@ class DownloadManager {
       this.markTerminal(job, publicStorage && publicStorage.status !== "published" ? "failed" : "completed", received, received,
         publicStorage && publicStorage.status !== "published" ? "Saved offline; public copy incomplete. Retry publishing." : undefined);
       this.emit();
+      // Attach lyrics after the audio is safely stored; never fail the download.
+      void this.attachLyrics(record);
 
       for (const listener of this.completedListeners) {
         try {
-          await listener(record);
+          const owners = [...(this.groups.get(job.id) ?? [])].filter(g => g !== "@single" && !this.pausedGroups.has(g));
+          const groups = [...owners, ...((this.groups.get(job.id)?.has("@single") || !owners.length) ? [undefined] : [])];
+          for (const groupId of groups) await listener({ ...record, groupId, groupTitle: this.groupInfo.get(groupId ?? "")?.title ?? record.groupTitle, groupKind: groupId?.startsWith("album:") ? "album" : groupId?.startsWith("podcast:") ? "podcast" : groupId ? "playlist" : record.groupKind });
         } catch {
           // The file is safe; library metadata sync can retry.
         }
       }
     } catch (err) {
-      if (controller.signal.aborted && this.offlineInterrupted.has(job.id)) {
-        this.markTerminal(job, "failed", job.loaded, job.total, "Network interrupted. Check your connection and retry.");
-      } else if (controller.signal.aborted) {
-        this.markTerminal(job, "cancelled", job.loaded, job.total, "Download cancelled.");
-      } else {
-        this.markTerminal(job, "failed", job.loaded, job.total, classifyError(err));
+      if (this.runTokens.get(job.id) === runToken) {
+        const retryable = this.offlineInterrupted.has(job.id) || /timeout|network|fetch|load failed|interrupted|\b(408|429|5\d\d|403|410)\b/i.test(String(err)) || controller.signal.reason instanceof Error;
+        if ((job.status as DownloadStatus) === "cancelled" || !this.jobs.has(job.id)) { /* explicit cancellation wins */ }
+        else if (this.interrupted.has(job.id)) { this.queue.push(entry); if (!this.hasRunnableOwner(job.id)) job.status = "paused"; }
+        else if (retryable && (this.offlineInterrupted.has(job.id) || (job.retryCount ?? 0) < MAX_RETRIES)) {
+          job.status = this.allowed() ? "queued" : "waiting-network"; job.loaded = 0; job.error = undefined;
+          if (!this.offlineInterrupted.has(job.id)) { job.retryCount = (job.retryCount ?? 0) + 1; const backoff = 500 * 2 ** (job.retryCount - 1); job.retryAt = Date.now() + backoff; setTimeout(() => this.pump(), backoff); }
+          this.queue.push(entry);
+        } else { this.markTerminal(job, "failed", job.loaded, job.total, classifyError(err)); }
+        this.emit();
       }
-      this.emit();
     } finally {
+      if (this.runTokens.get(job.id) === runToken) this.runTokens.delete(job.id);
+      clearTimeout(timeout);
       discardNative();
+      this.interrupted.delete(job.id);
+      this.activeEntries.delete(job.id);
       this.finalizing.delete(job.id);
       this.controllers.delete(job.id);
       this.offlineInterrupted.delete(job.id);

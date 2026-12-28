@@ -317,10 +317,11 @@ class DownloadCollectionStore {
   async registerGroup(group: DownloadGroupInfo, tracks: Track[]): Promise<void> {
     if (!this.hydrated) await this.hydrate();
     const now = Date.now();
-    const metas = tracks.map((track, index) =>
+    let metas = tracks.map((track, index) =>
       trackToMeta(track, typeof group.index === "number" ? group.index + index : index),
     );
     const existing = this.collections.get(group.id);
+    if (existing && metas.length < existing.trackMetas.length && (group.total && group.total>metas.length || typeof navigator !== "undefined" && navigator.onLine===false)) metas = existing.trackMetas.map(meta=>metas.find(m=>m.id===meta.id)??meta);
     const next: DownloadCollectionRecord = existing
       ? {
           ...cloneCollection(existing),
@@ -438,6 +439,18 @@ class DownloadCollectionStore {
     });
   }
 
+  /** Remove offline ownership without changing original collection membership. */
+  async releaseCollection(collectionId: string, ids: string[]): Promise<string[]> {
+    await this.hydrate();
+    const collection = this.collections.get(collectionId);
+    if (!collection) return [];
+    const next = cloneCollection(collection);
+    next.excludedTrackIds = uniqueIds([...(next.excludedTrackIds ?? []), ...ids]);
+    next.updatedAt = Date.now();
+    await this.persist([next]);
+    return ids.filter(id => ![...this.collections.values()].some(c => c.id !== collectionId && c.trackIds.includes(id) && !c.excludedTrackIds?.includes(id)));
+  }
+
   /** Permanent-delete cleanup: called only after the audio Blob is removed. */
   async purgeTrack(trackId: string): Promise<void> {
     if (!this.hydrated) await this.hydrate();
@@ -445,8 +458,8 @@ class DownloadCollectionStore {
     for (const collection of this.collections.values()) {
       if (!collection.trackIds.includes(trackId)) continue;
       const next = cloneCollection(collection);
-      next.trackIds = next.trackIds.filter((id) => id !== trackId);
-      next.trackMetas = next.trackMetas.filter((meta) => meta.id !== trackId);
+      if (next.kind === "songs") { next.trackIds = next.trackIds.filter(id => id !== trackId); next.trackMetas = next.trackMetas.filter(meta => meta.id !== trackId); }
+      next.excludedTrackIds = uniqueIds([...(next.excludedTrackIds ?? []), trackId]);
       next.updatedAt = Date.now();
       changed.push(next);
     }

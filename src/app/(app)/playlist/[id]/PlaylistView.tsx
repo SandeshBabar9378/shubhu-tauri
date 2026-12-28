@@ -1,4 +1,5 @@
 "use client";
+import { downloadManager } from "@/lib/downloadManager";
 import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useState } from "react";
@@ -64,15 +65,15 @@ export function PlaylistView({ id }: { id: string }) {
     toggleSavedPlaylist,
     downloadTestPlaylist,
     hideDownloadTestPlaylist,
-    offlineIds,
+    offlineIds, downloadCollections, downloadRecords, downloadOnline, deleteCollectionDownloads, downloadJobs,
   } = usePlayer();
   const { mode } = useDataMode();
   // Header artwork follows the large tier; the hook re-renders on a change.
   useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
-  const [playlist, setPlaylist] = useState<PlaylistData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [remotePlaylist, setPlaylist] = useState<PlaylistData | null>(null);
+  const [remoteLoading, setLoading] = useState(true);
+  const [remoteError, setError] = useState<string | null>(null);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
@@ -145,11 +146,17 @@ export function PlaylistView({ id }: { id: string }) {
     };
   }, [id, isTestPlaylist, downloadTestPlaylist, user?.id]);
 
+  const localCollection = downloadCollections.find(c=>c.id==="playlist:"+id);
+  const playableIds = new Set(downloadRecords.map(r=>r.id));
+  const localPlaylist: PlaylistData | null = localCollection ? { id, title:localCollection.name, author:localCollection.author||"", thumbnail:localCollection.artworkUrl||"", trackCount:localCollection.trackIds.length, tracks:localCollection.trackMetas.filter(t=>downloadOnline || playableIds.has(t.id)&&!localCollection.excludedTrackIds?.includes(t.id)).map(t=>({videoId:t.id,title:t.title,artist:t.artist,album:t.album,thumbnail:t.coverUrl,duration:t.duration})) } : null;
+  const playlist = downloadOnline ? remotePlaylist ?? localPlaylist : localPlaylist ?? remotePlaylist;
+  const loading = remoteLoading && !playlist;
+  const error = playlist ? null : remoteError;
   // Test fixtures keep their original Track fields (catalogue/API rows are lossy).
   const tracks: Track[] = isTestPlaylist
     ? downloadTestPlaylist.tracks ?? []
     : playlist
-      ? playlist.tracks.map(toTrack)
+      ? playlist.tracks.map(toTrack).filter(t=>downloadOnline||playableIds.has(t.id))
       : [];
   const isSaved = savedPlaylists.some((p) => p.id === id);
 

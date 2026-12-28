@@ -1,4 +1,5 @@
 "use client";
+import { downloadManager } from "@/lib/downloadManager";
 import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
 import React, { useEffect, useState } from "react";
@@ -67,7 +68,7 @@ function testAlbumData(): AlbumData {
 
 export function AlbumView({ id }: { id: string }) {
   const { goBack: goDetailBack, label: detailBackLabel } = useDetailBack();
-  const { playTrack, playShuffledQueue, isShuffle, downloadTracks, offlineIds, savedAlbums, toggleSavedAlbum } = usePlayer();
+  const { playTrack, playShuffledQueue, isShuffle, downloadTracks, offlineIds, savedAlbums, toggleSavedAlbum, downloadRecords, downloadCollections, downloadJobs, downloadOnline, deleteCollectionDownloads } = usePlayer();
   const { mode } = useDataMode();
   // Apple layout opt-in: phone only, and only while the saved Home layout is
   // "apple". Every other combination keeps the committed page.
@@ -76,9 +77,9 @@ export function AlbumView({ id }: { id: string }) {
   // Header artwork follows the large tier; the hook re-renders on a change.
   useImageQuality();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
-  const [album, setAlbum] = useState<AlbumData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [remoteAlbum, setAlbum] = useState<AlbumData | null>(null);
+  const [remoteLoading, setLoading] = useState(true);
+  const [remoteError, setError] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
 
@@ -127,12 +128,18 @@ export function AlbumView({ id }: { id: string }) {
     };
   }, [id]);
 
+  const localCollection = downloadCollections.find(c=>c.id==="album:"+id);
+  const playableIds = new Set(downloadRecords.map(r=>r.id));
+  const localAlbum: AlbumData | null = localCollection ? {title:localCollection.name,author:localCollection.author||"",thumbnail:localCollection.artworkUrl||"",tracks:localCollection.trackMetas.filter(t=>downloadOnline||playableIds.has(t.id)&&!localCollection.excludedTrackIds?.includes(t.id)).map(t=>({videoId:t.id,title:t.title,artist:t.artist,album:t.album,thumbnail:t.coverUrl,duration:t.duration}))} : null;
+  const album = downloadOnline ? remoteAlbum ?? localAlbum : localAlbum ?? remoteAlbum;
+  const loading=remoteLoading&&!album;
+  const error=album?null:remoteError;
   // Test fixtures keep their original Track fields (catalogue/API rows are lossy).
   const testTracks = id === TEST_ALBUM_ID ? getDownloadTestAlbum().tracks : [];
   const tracks: Track[] = testTracks.length > 0
     ? testTracks
     : album
-      ? album.tracks.map(toTrack)
+      ? album.tracks.map(toTrack).filter(t=>downloadOnline||playableIds.has(t.id))
       : [];
   const downloadedCount = tracks.filter((track) => offlineIds.has(track.id)).length;
 
@@ -216,6 +223,8 @@ export function AlbumView({ id }: { id: string }) {
   ];
   if (tracks.length > 0) {
     mobileMenuItems.push({ label: "Download album", onClick: () => void handleDownloadAlbum() });
+  if(downloadJobs.some(j=>(j.groupId==="album:"+id||j.groupIds?.includes("album:"+id))&&["queued","paused","waiting-network","downloading"].includes(j.status))) mobileMenuItems.push({label:"Cancel download",onClick:()=>downloadManager.cancelGroup("album:"+id)});
+  if(localCollection?.trackIds.some(t=>playableIds.has(t)&&!localCollection.excludedTrackIds?.includes(t))) mobileMenuItems.push({label:"Delete downloads",onClick:()=>{if(window.confirm("Delete album downloads?"))void deleteCollectionDownloads("album:"+id)}});
   }
   mobileMenuItems.push({ label: "Add to artist page", onClick: handleAddToArtistPage });
 

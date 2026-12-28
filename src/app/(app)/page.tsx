@@ -45,6 +45,8 @@ import { getActiveDataMode, useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
 import { PlaylistCollage } from "@/components/PlaylistCollage";
 import { CollectionDownloadButton, DownloadActivity } from "@/components/DownloadIndicator";
+import { downloadManager } from "@/lib/downloadManager";
+import { MobileDownloadManager } from "@/components/MobileDownloadManager";
 import { MobileCollectionView } from "@/components/mobile/MobileCollectionView";
 import { MobileHome } from "@/components/home/MobileHome";
 import { MobileHomeOld } from "@/components/home/MobileHomeOld";
@@ -276,7 +278,7 @@ const LANGUAGE_PLAYLIST_MAP: Record<string, string[]> = {
 export default function Home() {
   const router = useRouter();
   const { currentView, setCurrentView, goBack, backLabel, searchQuery, setSearchQuery, searchSubmitNonce, submitSearch, openCreatePlaylist, openImportPlaylist } = useAppShell();
-  const { user, playlists, sharedWithMe, savedPlaylists, savedAlbums, savedPodcasts, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks, refreshLibrary } = usePlayer();
+  const { downloadJobs, downloadRecords, downloadCollections, deleteCollectionDownloads, user, playlists, sharedWithMe, savedPlaylists, savedAlbums, savedPodcasts, likedSongIds, followedArtists, playTrack, playShuffledQueue, playNext, isShuffle, queue, setAppQueue, deletePlaylist, downloads, downloadTestPlaylist, downloadTestPlaylistVisible, downloadTracks, refreshLibrary } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
   const { isOffline } = useConnectivity();
@@ -682,7 +684,7 @@ export default function Home() {
         id: `s:${sp.id}`,
         name: sp.title,
         saved: sp,
-        href: `/playlist/${sp.id}`,
+        href: sp.id.startsWith("mix:") ? `/mix/${sp.id.slice(4)}` : `/playlist/${sp.id}`,
       })),
       ...savedAlbums.map((album) => ({
         kind: "album" as const,
@@ -1544,7 +1546,7 @@ export default function Home() {
   // Custom playlist dominant color
   const playlistDominantColor = useDominantColor(activeCustomPlaylist?.coverUrl);
 
-  // Playlist page "Sort by" â€” display order only, does not rewrite stored order.
+  // Playlist page "Sort by" — display order only, does not rewrite stored order.
   const displayedPlaylistTracks = useMemo(() => {
     const tracks = [...(activeCustomPlaylist?.tracks ?? [])];
     if (playlistSortKey === "title") {
@@ -1687,7 +1689,7 @@ export default function Home() {
     }
     return {
       kind: "playlist" as const,
-      id: `playlist:${entry.id}`,
+      id: entry.kind === "liked" ? "playlist:liked-songs" : `playlist:${entry.id}`,
       title: entry.name,
       index: 0,
       total,
@@ -1879,7 +1881,7 @@ export default function Home() {
     };
   }, [likedTracks, recentlyPlayed, languagePreference, homeTracks, recommendations, forYou]);
 
-  // Home data (the "All" feed â€” there is no mood filtering anymore).
+  // Home data (the "All" feed — there is no mood filtering anymore).
   const displayHomeTracks = homeTracks;
   const displayPopularTracks = homeTracks.slice(0, 10);
   // Real play counts win over the 6-item localStorage recents list.
@@ -1955,7 +1957,7 @@ export default function Home() {
   return (
     <>
       {/* Scrollable Viewport */}
-      <main ref={homeScrollerRef} className="wrap app-scroll-pad flex-1 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6 scrollbar-thin scrollbar-thumb-neutral-800">
+      <main ref={homeScrollerRef} className={`wrap app-scroll-pad flex-1 overflow-y-auto px-4 sm:px-8 scrollbar-thin scrollbar-thumb-neutral-800 ${currentView === "downloads" ? "py-0 sm:py-6" : "py-4 sm:py-6"}`}>
           {/* ===================== HOME VIEW ===================== */}
           {currentView === "home" && (
             <>
@@ -2221,7 +2223,7 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* Featured Curated Playlists Cards â€” Prioritized by language */}
+              {/* Featured Curated Playlists Cards — Prioritized by language */}
               {
                 <div data-edge-free>
                   <div className="flex items-center justify-between mb-4">
@@ -2788,7 +2790,7 @@ export default function Home() {
                             {topResult.title}
                           </h2>
                           <p className="text-sm text-neutral-400 mt-1.5 truncate">
-                            {topResult.artist} â€¢ <span className="text-neutral-500">{topResult.album}</span>
+                            {topResult.artist} • <span className="text-neutral-500">{topResult.album}</span>
                           </p>
                         </div>
 
@@ -3315,7 +3317,7 @@ export default function Home() {
                   <h1 className="text-4xl sm:text-5xl font-black text-white mt-1 mb-3 tracking-tight">Liked Songs</h1>
                   <p className="text-sm text-neutral-300 flex items-center justify-center sm:justify-start gap-2">
                     <span className="font-semibold text-white">{user?.username || "You"}</span>
-                    <span>â€¢</span>
+                    <span>•</span>
                     <span>{likedTracks.length} songs</span>
                   </p>
                 </div>
@@ -3407,42 +3409,7 @@ export default function Home() {
             </div>
           )}
 
-          {/* ===================== DOWNLOADS VIEW ===================== */}
-          {currentView === "downloads" && (
-            <>
-              <div className="sm:hidden -mx-4 -mt-4 -mb-[calc(var(--mobile-chrome-height)+22px)]">
-                <MobileCollectionView
-                  title="Downloads"
-                  showDownloadStorage
-                  icon={<Download aria-hidden="true" />}
-                  tracks={downloads}
-                  emptyTitle="No downloads yet"
-                  emptySubtitle="Use a song’s menu to download it for offline listening."
-                  onBack={goBack}
-                />
-              </div>
-              <div className="hidden sm:block space-y-4 sm:space-y-6 animate-in fade-in duration-200">
-                <div className="hidden sm:flex items-center gap-2">
-                  <Download className="w-5 h-5 text-[var(--theme-icon)]" />
-                  <h1 className="text-2xl font-extrabold text-white tracking-tight">Downloads</h1>
-                </div>
-                <DownloadActivity />
-                <div className="bg-neutral-950/40 rounded-2xl border border-neutral-900/60 p-2 divide-y divide-neutral-900">
-                  {downloads.length === 0 ? (
-                    <div className="py-16 text-center text-neutral-500">
-                      <Download className="w-12 h-12 mx-auto mb-3 opacity-30 text-neutral-400" />
-                      <p className="text-base font-semibold text-neutral-300">No downloads yet</p>
-                      <p className="text-xs text-neutral-500 mt-1">Use a song’s menu to download it for offline listening.</p>
-                    </div>
-                  ) : (
-                    downloads.map((track, i) => (
-                      <TrackRow key={track.id} track={track} index={i} queue={downloads} />
-                    ))
-                  )}
-                </div>
-              </div>
-            </>
-          )}
+          {currentView === "downloads" && <MobileDownloadManager onBack={goBack} />}
 
           {/* ===================== RECENT PLAYED VIEW ===================== */}
           {currentView === "recent" && (
@@ -4281,19 +4248,20 @@ export default function Home() {
                 {backLabel}
               </button>
 
-              {/* Playlist Header with dynamic dominant color gradient to #121212 */}
-              <div
-                style={{
-                  background: `linear-gradient(
-                    180deg,
-                    rgba(${playlistDominantColor}, 0.8) 0%,
-                    rgba(${playlistDominantColor}, 0.3) 60%,
-                    var(--color-neutral-950) 100%
-                  )`,
-                }}
-                className="theme-dark-surface relative flex flex-col sm:flex-row items-center sm:items-end gap-6 p-6 sm:p-8 rounded-3xl border border-white/10 shadow-2xl transition-colors duration-500"
-              >
-                <div className="w-40 h-40 sm:w-[200px] sm:h-[200px] rounded-lg overflow-hidden shadow-2xl shrink-0 bg-neutral-800">
+              {/* Playlist header — same layout as regular playlists and albums. */}
+              <div className="relative flex flex-col sm:flex-row items-center sm:items-end gap-4 sm:gap-6 overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-b from-neutral-800/70 to-neutral-950/40 p-4 shadow-2xl sm:rounded-3xl sm:p-8">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 opacity-30"
+                  style={{
+                    backgroundImage: `url("${activeCustomPlaylist.coverUrl || activeCustomPlaylist.tracks?.[0]?.coverUrl || ""}")`,
+                    backgroundSize: "cover",
+                    backgroundPosition: "center",
+                    filter: "blur(60px) saturate(1.3)",
+                  }}
+                />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[var(--background)] via-[var(--background)]/55 to-transparent" />
+                <div className="relative w-[120px] h-[120px] sm:w-[200px] sm:h-[200px] rounded-lg overflow-hidden shadow-2xl shrink-0 bg-neutral-800">
                   <PlaylistCollage
                     tracks={activeCustomPlaylist.tracks}
                     fallbackCoverUrl={activeCustomPlaylist.coverUrl}
@@ -4301,23 +4269,23 @@ export default function Home() {
                   />
                 </div>
 
-                <div className="text-center sm:text-left flex-1 min-w-0">
-                  <p className="text-xs uppercase font-bold tracking-wider text-neutral-300">PLAYLIST</p>
-                  <h1 className="text-4xl sm:text-5xl font-black text-white mt-1 mb-2 tracking-tight">
+                <div className="relative z-10 min-w-0 flex-1 text-center sm:text-left">
+                  <p className="text-[10px] sm:text-xs uppercase font-bold tracking-wider text-emerald-400 font-mono">PLAYLIST</p>
+                  <h1 className="font-display text-3xl sm:text-5xl font-bold text-white mt-1 mb-1.5 sm:mb-2 tracking-tight break-words leading-tight line-clamp-2">
                     {activeCustomPlaylist.name}
                   </h1>
                   {activeCustomPlaylist.description && (
-                    <p className="text-sm text-neutral-400 mb-2">{activeCustomPlaylist.description}</p>
+                    <p className="text-sm text-neutral-400 mb-1.5">{activeCustomPlaylist.description}</p>
                   )}
                   <p className="text-sm text-neutral-300 flex items-center justify-center sm:justify-start gap-2">
                     <span className="font-semibold text-white">You</span>
-                    <span>â€¢</span>
+                    <span>•</span>
                     <span>{activeCustomPlaylist.tracks?.length || 0} songs</span>
                   </p>
                 </div>
 
                 {/* Header three-dot menu (right side) */}
-                <div className="absolute top-4 right-4">
+                <div className="absolute right-3 top-3 z-20 sm:right-4 sm:top-4">
                   <button
                     onClick={() => setPlaylistMenuOpen((value) => !value)}
                     className="p-2 rounded-full text-neutral-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
@@ -4332,7 +4300,7 @@ export default function Home() {
                         className="fixed inset-0 z-30"
                         onClick={() => setPlaylistMenuOpen(false)}
                       />
-                      <div className="absolute right-0 top-11 w-56 bg-neutral-900 border border-neutral-800 rounded-lg shadow-xl p-1 z-40 text-xs text-neutral-200">
+                      <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col rounded-t-2xl border-t border-neutral-800 bg-neutral-950 p-2 pb-[max(12px,env(safe-area-inset-bottom))] text-sm text-neutral-200 shadow-2xl sm:inset-x-auto sm:bottom-auto sm:right-8 sm:top-24 sm:w-56 sm:rounded-xl sm:border sm:p-1 sm:text-xs">
                         <button
                           onClick={() => {
                             setPlaylistMenuOpen(false);
@@ -4390,21 +4358,37 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* Action row: Large green Play button (56px circle) */}
+              {/* Action row: Play, Shuffle, Download */}
               {activeCustomPlaylist && (
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-3 sm:gap-4">
                   {activeCustomPlaylist.tracks && activeCustomPlaylist.tracks.length > 0 && (
-                    <button
-                      onClick={() => playTrack(activeCustomPlaylist.tracks![0], activeCustomPlaylist.tracks, playOptions)}
-                      className="w-14 h-14 rounded-full bg-[var(--theme-accent)] text-[var(--theme-accent-contrast)] flex items-center justify-center hover:scale-105 active:scale-95 transition-all shadow-xl shadow-[0_18px_45px_-20px_rgba(var(--theme-accent-rgb),0.5)] cursor-pointer"
-                      title="Play Playlist"
-                    >
-                      <Play className="w-6 h-6 fill-black ml-0.5" />
-                    </button>
+                    <>
+                      <button
+                        onClick={() => playTrack(activeCustomPlaylist.tracks![0], activeCustomPlaylist.tracks, playOptions)}
+                        className="w-14 h-14 rounded-full bg-emerald-500 text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-all shadow-xl shadow-emerald-500/20 cursor-pointer"
+                        title="Play Playlist"
+                        aria-label="Play Playlist"
+                      >
+                        <Play className="w-6 h-6 fill-black ml-0.5" />
+                      </button>
+                      <button
+                        onClick={() => void playShuffledQueue(activeCustomPlaylist.tracks!)}
+                        aria-pressed={isShuffle}
+                        aria-label="Shuffle Playlist"
+                        className={`w-11 h-11 rounded-full border flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+                          isShuffle
+                            ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300 shadow-lg shadow-emerald-500/10"
+                            : "border-white/10 bg-neutral-900 text-neutral-300 hover:text-white hover:border-white/20"
+                        }`}
+                        title={isShuffle ? "Shuffle is on" : "Shuffle Playlist"}
+                      >
+                        <AnimatedShuffle active={isShuffle} className="w-5 h-5" />
+                      </button>
+                    </>
                   )}
 
                   {activeCustomPlaylist.tracks && activeCustomPlaylist.tracks.length > 0 && (
-                    <CollectionDownloadButton tracks={activeCustomPlaylist.tracks} group={{ kind: "playlist", id: `playlist:${activeCustomPlaylist.id}`, title: activeCustomPlaylist.name, artworkUrl: activeCustomPlaylist.coverUrl }} className="flex w-11 h-11 items-center justify-center rounded-full border border-white/15" onNotice={setDownloadNotice} />
+                    <CollectionDownloadButton tracks={activeCustomPlaylist.tracks} group={{ kind: "playlist", id: `playlist:${activeCustomPlaylist.id}`, title: activeCustomPlaylist.name, artworkUrl: activeCustomPlaylist.coverUrl }} className="ml-auto flex w-11 h-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-neutral-900/70 text-neutral-300" onNotice={setDownloadNotice} />
                   )}
 
                   {downloadNotice && (
@@ -4534,6 +4518,8 @@ export default function Home() {
               >
                 Download
               </button>
+              {downloadJobs.some(j => (j.groupId===libraryEntryDownloadGroup(libraryMenuEntry,0).id || j.groupIds?.includes(libraryEntryDownloadGroup(libraryMenuEntry,0).id)) && ["queued","downloading","waiting-network","paused"].includes(j.status)) && <button role="menuitem" className="block w-full px-4 py-2.5 text-left hover:bg-white/10" onClick={()=>{downloadManager.cancelGroup(libraryEntryDownloadGroup(libraryMenuEntry,0).id);closeLibraryMenu()}}>Cancel download</button>}
+              {downloadCollections.some(c=>c.id===libraryEntryDownloadGroup(libraryMenuEntry,0).id&&c.trackIds.some(id=>!c.excludedTrackIds?.includes(id)&&downloadRecords.some(r=>r.id===id))) && <button role="menuitem" className="block w-full px-4 py-2.5 text-left hover:bg-white/10" onClick={()=>{const id=libraryEntryDownloadGroup(libraryMenuEntry,0).id;closeLibraryMenu();if(window.confirm("Delete this collection’s downloaded audio?"))void deleteCollectionDownloads(id)}}>Delete downloads</button>}
               <button
                 type="button"
                 role="menuitem"

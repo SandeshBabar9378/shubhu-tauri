@@ -55,6 +55,21 @@ jobs:
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           npm run tauri -- android init --ci --skip-targets-install
 
+      - name: Install corrected Android launcher and notification assets
+        run: |
+          RES=src-tauri/gen/android/app/src/main/res
+          mkdir -p "$RES"
+          # tauri android init writes its own launcher icons. Overlay the
+          # authentic Shubhu S logo (adaptive, legacy, round, densities) and
+          # the monochrome notification icons after init so the build never
+          # overwrites them.
+          cp -R src-tauri/icons/android/. "$RES/"
+          test -f "$RES/mipmap-anydpi-v26/ic_launcher.xml"
+          test -f "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
+          test -f "$RES/mipmap-xxxhdpi/ic_launcher_foreground.png"
+          test -f "$RES/drawable/ic_download_paused.xml"
+          echo "Installed Shubhu launcher + notification assets into $RES"
+
       - name: Patch Android native sources (system bar insets + public storage)
         run: |
           python3 - <<'PY'
@@ -124,6 +139,7 @@ jobs:
               "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.WAKE_LOCK",
+              "android.permission.ACCESS_NETWORK_STATE",
           ]
           for perm in perms:
               if perm not in text:
@@ -132,6 +148,14 @@ jobs:
                       f'    <uses-permission android:name="{perm}" />\n    <application',
                       1,
                   )
+          # Keep the legacy round launcher icon wired to our round mipmap.
+          if "android:roundIcon" not in text:
+              text = re.sub(
+                  r"(<application\b[^>]*?)(\s*>)",
+                  r'\1\n        android:roundIcon="@mipmap/ic_launcher_round"\2',
+                  text,
+                  count=1,
+              )
           services = """        <service
                       android:name="com.shubhu.music.ShubhuPlaybackService"
                       android:enabled="true"
@@ -146,6 +170,10 @@ jobs:
                       android:enabled="true"
                       android:exported="false"
                       android:foregroundServiceType="dataSync" />
+                  <receiver
+                      android:name="com.shubhu.music.DownloadNotificationDismissReceiver"
+                      android:enabled="true"
+                      android:exported="false" />
           """
           if "ShubhuPlaybackService" not in text:
               text = text.replace("</application>", services + "    </application>", 1)
