@@ -1414,8 +1414,15 @@ object DownloadNotifier {
     nm.createNotificationChannel(channel)
   }
 
-  private fun iconRes(ctx: Context, name: String, fallback: Int): Int =
-    ctx.resources.getIdentifier(name, "drawable", ctx.packageName).takeIf { it != 0 } ?: fallback
+  private fun iconRes(ctx: Context, name: String, fallback: Int): Int = when (name) {
+    // Use direct R references so release resource shrinking keeps these
+    // drawables instead of removing them as unreferenced runtime lookups.
+    "ic_download_done" -> R.drawable.ic_download_done
+    "ic_download_cancelled" -> R.drawable.ic_download_cancelled
+    "ic_download_paused" -> R.drawable.ic_download_paused
+    "ic_download_retry" -> R.drawable.ic_download_retry
+    else -> fallback
+  }
 
   private fun contentIntent(ctx: Context): PendingIntent? =
     ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
