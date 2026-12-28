@@ -1,16 +1,7 @@
-name: Build Shubhu Experimental (APK + EXE)
+name: Build Shubhu Android APK
 
 on:
   workflow_dispatch:
-    inputs:
-      signing_check_only:
-        description: Check experimental Android signing without building packages
-        type: boolean
-        default: false
-      android_compile_only:
-        description: Build a debug APK for experimental testing without release signing secrets
-        type: boolean
-        default: false
   push:
     branches: [main]
     paths:
@@ -25,7 +16,6 @@ permissions:
 
 jobs:
   android-signing:
-    if: ${{ !inputs.android_compile_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -60,7 +50,6 @@ jobs:
           echo "Android keystore and alias verified. APK verification will check the signing key."
 
   android-apk:
-    if: ${{ !cancelled() && !inputs.signing_check_only && (inputs.android_compile_only || needs.android-signing.result == 'success') }}
     needs: android-signing
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -304,7 +293,6 @@ jobs:
           EOF
 
       - name: Setup Android signing
-        if: ${{ !inputs.android_compile_only }}
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -340,14 +328,7 @@ jobs:
           }
           EOF
 
-      - name: Compile Android debug APK for validation
-        if: ${{ inputs.android_compile_only }}
-        run: |
-          export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
-          npm run tauri -- android build --debug --apk --target aarch64
-
       - name: Build APK (release, signed)
-        if: ${{ !inputs.android_compile_only }}
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           echo "--- gen/android/build.gradle.kts before build ---"
@@ -365,47 +346,16 @@ jobs:
           for apk in "${apks[@]}"; do
             "$build_tools/apksigner" verify "$apk"
             badging="$("$build_tools/aapt" dump badging "$apk")"
-            grep -Fq "package: name='com.shubhu.music.experimental'" <<< "$badging"
-            grep -Fxq "application-label:'Shubhu Experimental'" <<< "$badging"
+            grep -Fq "package: name='com.shubhu.music'" <<< "$badging"
+            grep -Fxq "application-label:'Shubhu'" <<< "$badging"
             manifest="$("$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml)"
-            grep -Fq "com.shubhu.music.experimental.ShubhuPlaybackService" <<< "$manifest"
-            grep -Fq "com.shubhu.music.experimental.ShubhuDownloadService" <<< "$manifest"
-            echo "Verified experimental package, label, services and signature for $(basename "$apk")"
+            grep -Fq "com.shubhu.music.ShubhuPlaybackService" <<< "$manifest"
+            grep -Fq "com.shubhu.music.ShubhuDownloadService" <<< "$manifest"
+            echo "Verified Shubhu production package, label, services and signature for $(basename "$apk")"
           done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.android_compile_only && 'Shubhu-Experimental-Android-Debug-APK' || 'Shubhu-Experimental-Android-APK' }}
+          name: Shubhu-Android-APK
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-
-  windows-exe:
-    if: ${{ !inputs.signing_check_only && !inputs.android_compile_only }}
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
-
-      - name: Install Tauri CLI
-        run: npm ci
-
-      - name: Build Windows app
-        run: npm run tauri -- build
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Shubhu-Experimental-Windows
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error

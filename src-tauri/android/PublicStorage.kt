@@ -1,4 +1,4 @@
-package com.shubhu.music.experimental
+package com.shubhu.music
 
 import android.app.Activity
 import android.app.AlertDialog
