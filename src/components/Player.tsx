@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { VolumeIcon } from "@/components/VolumeIcon";
 import { CHALEYA_TRACK } from "@/lib/musicProvider";
+import { useConnectivity } from "@/lib/connectivity";
 import { usePlayer } from "@/context/PlayerContext";
 import { usePlaybackTime } from "@/context/playbackClock";
 import { useAppShell } from "@/context/AppShellContext";
@@ -239,6 +240,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
     }
   }, [bothSidebarsOpen, activePopover]);
 
+  const { isOffline } = useConnectivity();
   const cover = getTrackArtworkUrl(currentTrack, "hq", mode);
   const dominantColor = useDominantColor(getTrackArtworkUrl(currentTrack, "hq", mode));
   // The mobile bar keeps the track's stored artwork URL; the desktop footer
@@ -294,7 +296,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
   // Before the first play the phone still shows a real, resumable song in the
   // mini bar. Desktop keeps its empty footer exactly as before.
   if (!currentTrack) {
-    if (hideMobile) return null;
+    if (hideMobile || isOffline) return null;
     return (
       <div className="shubhu-mobile-mini-dock sm:hidden fixed left-3 right-3 z-40">
         {isOgTheme ? (

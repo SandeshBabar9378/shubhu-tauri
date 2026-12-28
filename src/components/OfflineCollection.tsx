@@ -44,11 +44,23 @@ export function OfflineCollectionCard({ collection, count, onClick }: {
   }} onClick={onClick} />;
 }
 
-export function OfflineCollection({ id, onBack, online = false }: { id: string; onBack: () => void; online?: boolean }) {
-  const { downloadCollections: collections, offlineIds } = usePlayer();
+export function useOfflineCollection(id: string) {
+  const { downloadCollections: collections, offlineIds, downloadRecords } = usePlayer();
   const collection = collections.find(item => item.id === id);
   const artwork = useOfflineArtwork(collection?.artworkBlob);
-  const tracks = useMemo(() => selectCollectionTracks(collection, online ? undefined : offlineIds), [collection, offlineIds, online]);
+  const availableTracks = useMemo(() => {
+    const records = new Map(downloadRecords.map(record => [record.id, record]));
+    return selectCollectionTracks(collection, offlineIds).map(track => {
+      const record = records.get(track.id);
+      return { ...track, coverUrl: record?.coverUrl || track.coverUrl, localArtwork: record?.localArtwork, duration: record?.duration ?? track.duration };
+    });
+  }, [collection, downloadRecords, offlineIds]);
+  return { collection, artwork, availableTracks };
+}
+
+export function OfflineCollection({ id, onBack, online = false }: { id: string; onBack: () => void; online?: boolean }) {
+  const { collection, artwork, availableTracks } = useOfflineCollection(id);
+  const tracks = online ? selectCollectionTracks(collection) : availableTracks;
   return <MobileCollectionView
     title={collection?.name ?? "Collection"}
     author={collection?.author}

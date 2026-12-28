@@ -136,9 +136,11 @@ export interface DownloadRecordMeta {
   artist?: string;
   album?: string;
   coverUrl?: string;
+  localArtwork?: string;
   duration?: number;
   durationMeasured?: boolean;
   publicStorage?: DownloadPublicStorage;
+  publicCopies?: Record<string, DownloadPublicStorage>;
   playable?: boolean;
   size: number;
   savedAt: number;
@@ -232,6 +234,7 @@ interface QueueEntry {
   groupTotal?: number;
   batchId: string;
   recover?: boolean;
+  additionalDestinations?: Array<{ group?: DownloadGroupInfo }>;
 }
 
 interface DownloadRequest {
@@ -247,9 +250,11 @@ function recordToMeta(record: StoredAudioRecord): DownloadRecordMeta {
     artist: record.artist,
     album: record.album,
     coverUrl: record.coverUrl,
+    localArtwork: record.localArtwork,
     duration: record.duration,
     durationMeasured: record.durationMeasured,
     publicStorage: record.publicStorage,
+    publicCopies: record.publicCopies,
     size: record.size,
     savedAt: record.savedAt,
     sourceId: record.sourceId,
@@ -343,6 +348,7 @@ async function inspectStoredAudio(row: StoredAudioRecord): Promise<DownloadRecor
 /** JavaScript interface added by MainActivity in the Android shell. */
 interface NativeDownloadBridge {
   startDownload(jobId: string, videoId: string, quality: string): string;
+  setDownloadDestination?(jobId: string, destination: string): void;
   setDownloadTitle?(jobId: string, title: string): void;
   getDownloadState(jobId: string): string;
   readDownloadChunk(jobId: string, offset: number, length: number): string;
@@ -353,11 +359,13 @@ interface NativeDownloadBridge {
   cancelDownload(jobId: string): string;
   pauseDownload?(jobId: string): string;
   /** Public storage publishing of bytes downloaded by the web layer. */
+  beginCollectionPublish?(jobId: string, title: string, mimeType: string, destination: string): string;
   beginPublicPublish?(jobId: string, title: string, mimeType: string): string;
   appendPublicPublishChunk?(jobId: string, base64Chunk: string): string;
   finishPublicPublish?(jobId: string): string;
   cancelPublicPublish?(jobId: string): string;
   getDownloadPermissionStatus?(): string;
+  retireSongFolderCopy?(oldUri: string, newUri: string, title: string): boolean;
   verifyPublicDownload?(uri: string, bytes: number): string;
 }
 
@@ -494,10 +502,17 @@ function bytesToBase64(bytes: Uint8Array): string {
  * Only "published" is returned when the native side verified the stored URL,
  * file size and location.
  */
+function nativeDestination(group?: Pick<DownloadGroupInfo, "id" | "kind" | "title">): string {
+  if (!group) return "";
+  const kind = group.id === "playlist:liked" ? "liked" : group.id.startsWith("mix:") ? "mix" : group.kind;
+  return JSON.stringify({ id: group.id, kind, title: group.title });
+}
+
 async function publishViaNativeBridge(opts: {
   bridge: NativeDownloadBridge;
   jobId: string;
   title: string;
+  group?: DownloadGroupInfo;
   mimeType: string;
   chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
   received: number;
@@ -511,7 +526,9 @@ async function publishViaNativeBridge(opts: {
     return { status: "app-only" };
   }
   try {
-    const begun = parseNativeJson(bridge.beginPublicPublish(jobId, title, mimeType));
+    const begun = parseNativeJson(bridge.beginCollectionPublish
+      ? bridge.beginCollectionPublish(jobId, title, mimeType, nativeDestination(opts.group))
+      : bridge.beginPublicPublish(jobId, title, mimeType));
     if (!begun.ok) return { status: "failed", error: begun.error };
     let sent = 0;
     for await (const chunk of chunks) {
@@ -548,11 +565,13 @@ async function downloadViaNativeBridge(opts: {
   videoId: string;
   quality: string;
   title?: string;
+  group?: DownloadGroupInfo;
   signal: AbortSignal;
   onProgress: (loaded: number, total: number) => void;
 }): Promise<{ chunks: Uint8Array[]; mimeType: string; received: number }> {
   const { bridge, jobId, videoId, quality, title, signal, onProgress } = opts;
   try {
+    bridge.setDownloadDestination?.(jobId, nativeDestination(opts.group));
     if (title && typeof bridge.setDownloadTitle === "function") {
       bridge.setDownloadTitle(jobId, title);
     }
@@ -617,6 +636,7 @@ class DownloadManager {
   private snapshotListeners = new Set<SnapshotListener>();
   private online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
   private hydrated = false;
+  private readonly artworkAttempted = new Set<string>();
   private hydratePromise: Promise<void> | null = null;
 
   // ── Subscriptions ────────────────────────────────────────────────────────
@@ -670,8 +690,53 @@ class DownloadManager {
     return this.hydratePromise;
   }
 
-  private needsPublicRecovery(record: DownloadRecordMeta): boolean {
-    return record.playable !== false && Boolean(getNativeDownloadBridge()?.beginPublicPublish) && record.publicStorage?.status !== "published";
+  private async cacheArtwork() {
+    const canFetch = () => this.online && globalThis.__shubhuConnectivityOnline !== false;
+    if (typeof document === "undefined" || typeof createImageBitmap !== "function" || !canFetch()) return;
+    const candidates = [...this.records.values()].filter(row =>
+      row.playable !== false && !row.localArtwork && (row.coverUrl?.startsWith("/api/image") || /^https?:\/\//.test(row.coverUrl ?? "") || isValidVideoId(row.youtubeId ?? "")),
+    );
+    for (const row of candidates) {
+      if (!canFetch()) break;
+      if (this.artworkAttempted.has(row.id)) continue;
+      this.artworkAttempted.add(row.id);
+      try {
+        const cover = row.coverUrl && /^(https?:\/\/|\/api\/image)/.test(row.coverUrl)
+          ? row.coverUrl : `https://i.ytimg.com/vi/${row.youtubeId}/hqdefault.jpg`;
+        const response = await fetch(cover, { signal: AbortSignal.timeout(5000) });
+        if (!response.ok) continue;
+        const blob = await response.blob();
+        if (!blob.type.startsWith("image/") || blob.size > 2_000_000) continue;
+        const bitmap = await createImageBitmap(blob);
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 256 / Math.max(bitmap.width, bitmap.height));
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        const localArtwork = canvas.toDataURL("image/jpeg", 0.82);
+        if (localArtwork.length > 160_000 || !localArtwork.startsWith("data:image/jpeg;base64,")) continue;
+        await updateAudioMetadata(row.id, row.savedAt, { localArtwork });
+        const current = this.records.get(row.id);
+        if (current?.savedAt === row.savedAt) {
+          this.records.set(row.id, { ...current, localArtwork });
+          this.emit();
+        }
+      } catch { /* Retry when connectivity is restored. */ }
+    }
+  }
+
+  private needsPublicRecovery(record: DownloadRecordMeta, group?: DownloadGroupInfo): boolean {
+    const bridge = getNativeDownloadBridge();
+    if (record.playable === false || !bridge?.beginPublicPublish) return false;
+    if (!bridge.beginCollectionPublish) return record.publicStorage?.status !== "published";
+    const receipt = record.publicCopies?.[group?.id ?? SINGLE_REQUEST];
+    if (receipt?.status !== "published") return true;
+    if (!bridge.verifyPublicDownload || !receipt.uri || !receipt.bytes) return false;
+    try {
+      const checked = parseNativeJson(bridge.verifyPublicDownload(receipt.uri, receipt.bytes));
+      return checked.ok === true && checked.verified === false;
+    } catch { return false; }
   }
 
   private recordTrack(record: DownloadRecordMeta): Track {
@@ -714,12 +779,43 @@ class DownloadManager {
           }
         } catch { /* Keep the existing receipt if verification was interrupted. */ }
       }
-      if (!this.needsPublicRecovery(record)) continue;
       const track = this.recordTrack(record);
-      this.queueRecovery(track, record, this.createBatch([track]));
+      const group = record.groupId && record.groupTitle && record.groupKind
+        ? { id: record.groupId, title: record.groupTitle, kind: record.groupKind }
+        : undefined;
+      if (!this.needsPublicRecovery(record, group)) continue;
+      this.queueRecovery(track, record, this.createBatch([track], group), group);
     }
     this.emit();
     this.pump();
+  }
+
+  private async publishRequestedCopies(
+    bridge: NativeDownloadBridge, entry: QueueEntry, job: DownloadJob,
+    record: StoredAudioRecord, receipts: Record<string, DownloadPublicStorage>,
+    initial?: DownloadPublicStorage,
+  ): Promise<DownloadPublicStorage> {
+    async function* chunks() {
+      for (let offset = 0; offset < record.blob.size; offset += NATIVE_CHUNK_BYTES) {
+        yield new Uint8Array(await record.blob.slice(offset, offset + NATIVE_CHUNK_BYTES).arrayBuffer());
+      }
+    }
+    const primary = initial ?? await publishViaNativeBridge({
+      bridge, jobId: job.id, title: job.title, group: entry.group,
+      mimeType: record.mimeType, chunks: chunks(), received: record.size,
+    });
+    receipts[entry.group?.id ?? SINGLE_REQUEST] = primary;
+    if (bridge.beginCollectionPublish) {
+      for (const { group } of entry.additionalDestinations ?? []) {
+        const owner = group?.id ?? SINGLE_REQUEST;
+        if (!this.requests.get(job.id)?.owners.includes(owner)) continue;
+        receipts[owner] = await publishViaNativeBridge({
+          bridge, jobId: job.id, title: job.title, group,
+          mimeType: record.mimeType, chunks: chunks(), received: record.size,
+        });
+      }
+    }
+    return primary;
   }
 
   private async runRecovery(entry: QueueEntry, job: DownloadJob) {
@@ -731,17 +827,21 @@ class DownloadManager {
       const record = await audioStorage.get(job.id);
       const bridge = getNativeDownloadBridge();
       if (!record || !bridge) throw new Error("Offline audio is unavailable.");
-      async function* chunks() {
-        for (let offset = 0; offset < record!.blob.size; offset += NATIVE_CHUNK_BYTES) {
-          yield new Uint8Array(await record!.blob.slice(offset, offset + NATIVE_CHUNK_BYTES).arrayBuffer());
-          await delay(0);
+      const publicCopies = { ...record.publicCopies };
+      const publicStorage = await this.publishRequestedCopies(bridge, entry, job, record, publicCopies);
+      const previous = record.publicStorage;
+      const migrating = previous?.status === "published" && !record.publicCopies && Boolean(bridge.retireSongFolderCopy);
+      const replacingPrimary = previous?.uri === record.publicCopies?.[entry.group?.id ?? SINGLE_REQUEST]?.uri;
+      const playbackCopy = publicStorage.status === "published" && (migrating || replacingPrimary) ? publicStorage
+        : previous?.status === "published" ? previous : publicStorage;
+      await updateAudioMetadata(job.id, record.savedAt, { publicStorage: playbackCopy, publicCopies });
+      if (migrating && previous?.uri && playbackCopy.uri && previous.uri !== playbackCopy.uri) {
+        if (!bridge.retireSongFolderCopy?.(previous.uri, playbackCopy.uri, job.title)) {
+          console.warn("[Downloads] Preserved an old public file that could not be safely retired", previous.path);
         }
       }
-      const publicStorage = await publishViaNativeBridge({ bridge, jobId: job.id, title: job.title,
-        mimeType: record.mimeType, chunks: chunks(), received: record.size });
-      await updateAudioMetadata(job.id, record.savedAt, { publicStorage });
       if (this.records.get(job.id)?.savedAt === record.savedAt) {
-        this.records.set(job.id, { ...recordToMeta(record), publicStorage });
+        this.records.set(job.id, { ...recordToMeta(record), publicStorage: playbackCopy, publicCopies });
       }
       job.publicStorage = publicStorage;
       this.markTerminal(job, publicStorage.status === "published" ? "completed" : "failed", record.size, record.size,
@@ -774,7 +874,14 @@ class DownloadManager {
     this.emit();
     this.pump();
     // Wait until initial UI hydration finishes; process stored blobs in the same bounded queue.
-    setTimeout(() => this.scheduleRecovery(), 1500);
+    setTimeout(() => {
+      this.scheduleRecovery();
+      void this.cacheArtwork();
+    }, 1500);
+    if (typeof window !== "undefined") window.addEventListener("shubhu:online", () => {
+      this.artworkAttempted.clear();
+      void this.cacheArtwork();
+    });
   }
 
   private persistQueue() {
@@ -803,7 +910,7 @@ class DownloadManager {
         const id = request.entry?.track?.id;
         if (!id || this.requests.has(id) || !Array.isArray(request.owners) || !request.job) continue;
         const record = this.records.get(id);
-        if (record && record.playable !== false && !this.needsPublicRecovery(record)) continue;
+        if (record && record.playable !== false && !request.entry.additionalDestinations?.length && !this.needsPublicRecovery(record, request.entry.group)) continue;
         const entry = { ...request.entry, batchId: this.createBatch([request.entry.track], request.entry.group), recover: Boolean(record && record.playable !== false) };
         const restored = { entry, owners: request.owners, paused: request.paused };
         this.requests.set(id, restored);
@@ -1064,14 +1171,17 @@ class DownloadManager {
         PENDING_STATUSES.includes(existing.status)
       ) {
         const request = this.requests.get(track.id);
-        if (request && !request.owners.includes(owner)) request.owners.push(owner);
+        if (request && !request.owners.includes(owner)) {
+          request.owners.push(owner);
+          (request.entry.additionalDestinations ??= []).push({ group });
+        }
         this.syncRequest(track.id);
         result.duplicates.push(track.id);
         batch.duplicates++;
         return;
       }
       if (record && record.playable !== false) {
-        if (this.needsPublicRecovery(record)) {
+        if (this.needsPublicRecovery(record, group)) {
           this.queueRecovery(track, record, batch.id, group);
           result.added.push(track.id);
         } else { result.duplicates.push(track.id); batch.duplicates++; }
@@ -1185,7 +1295,9 @@ class DownloadManager {
     const job = this.jobs.get(id);
     if (job && PENDING_STATUSES.includes(job.status)) return false;
     const record = this.records.get(id);
-    return record && record.playable !== false ? this.needsPublicRecovery(record) : Boolean(job && resolveTrackDownloadSource(job as Track));
+    const group = record?.groupId && record.groupTitle && record.groupKind
+      ? { id: record.groupId, title: record.groupTitle, kind: record.groupKind } : undefined;
+    return record && record.playable !== false ? this.needsPublicRecovery(record, group) : Boolean(job && resolveTrackDownloadSource(job as Track));
   }
 
   retry(id: string): boolean {
@@ -1193,9 +1305,12 @@ class DownloadManager {
     if (job && PENDING_STATUSES.includes(job.status)) return false;
     const record = this.records.get(id);
     if (record && record.playable !== false) {
-      if (!this.needsPublicRecovery(record)) return false;
       const track = this.recordTrack(record);
-      this.queueRecovery(track, record, this.createBatch([track]));
+      const group = record.groupId && record.groupTitle && record.groupKind
+        ? { id: record.groupId, title: record.groupTitle, kind: record.groupKind }
+        : undefined;
+      if (!this.needsPublicRecovery(record, group)) return false;
+      this.queueRecovery(track, record, this.createBatch([track], group), group);
       this.emit(); this.pump(); return true;
     }
     if (!job) return false;
@@ -1421,6 +1536,7 @@ class DownloadManager {
             jobId: job.id,
             videoId: downloadVideoId,
             title: job.title,
+            group: entry.group,
             quality:
               (entry.track as Track & { quality?: StreamQuality }).quality ?? job.quality ?? "medium",
             signal: controller.signal,
@@ -1585,6 +1701,7 @@ class DownloadManager {
               bridge: androidBridge,
               jobId: job.id,
               title: job.title,
+              group: entry.group,
               mimeType: contentType || source.mimeType,
               chunks,
               received,
@@ -1592,8 +1709,10 @@ class DownloadManager {
           : undefined;
       if (nativeDone) nativeNeedsCleanup = false;
       job.publicStorage = publicStorage;
-      if (publicStorage) {
-        await updateAudioMetadata(job.id, savedAt, { publicStorage }).catch(() => {});
+      const publicCopies = {};
+      if (publicStorage && durableRecord && androidBridge) {
+        await this.publishRequestedCopies(androidBridge, entry, job, durableRecord, publicCopies, publicStorage);
+        await updateAudioMetadata(job.id, savedAt, { publicStorage, publicCopies }).catch(() => {});
       }
       if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
 
@@ -1617,7 +1736,9 @@ class DownloadManager {
         groupIndex,
         groupTotal,
       };
-      this.records.set(job.id, record);
+      this.records.set(job.id, { ...record, publicCopies });
+      this.artworkAttempted.delete(job.id);
+      void this.cacheArtwork();
       this.markTerminal(job, publicStorage && publicStorage.status !== "published" ? "failed" : "completed", received, received,
         publicStorage && publicStorage.status !== "published" ? publicCopyError(publicStorage) : undefined);
       this.emit();

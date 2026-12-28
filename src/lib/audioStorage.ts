@@ -66,9 +66,11 @@ export interface StoredAudioRecord {
   title?: string;
   artist?: string;
   coverUrl?: string;
+  localArtwork?: string;
   duration?: number;
   durationMeasured?: boolean;
   publicStorage?: DownloadPublicStorage;
+  publicCopies?: Record<string, DownloadPublicStorage>;
   album?: string;
   youtubeId?: string;
   isPodcast?: boolean;
@@ -174,9 +176,11 @@ function normalize(row: Partial<StoredAudioRecord> | undefined): StoredAudioReco
     title: row.title,
     artist: row.artist,
     coverUrl: row.coverUrl,
+    localArtwork: row.localArtwork,
     duration: row.duration,
     durationMeasured: row.durationMeasured,
     publicStorage: row.publicStorage,
+    publicCopies: row.publicCopies,
     album: row.album,
     youtubeId: row.youtubeId,
     isPodcast: row.isPodcast,
@@ -252,7 +256,7 @@ export const partialDownloadStorage = {
 export async function updateAudioMetadata(
   id: string,
   savedAt: number,
-  update: Pick<StoredAudioRecord, "duration" | "durationMeasured" | "publicStorage">,
+  update: Pick<StoredAudioRecord, "duration" | "durationMeasured" | "publicStorage" | "publicCopies" | "localArtwork">,
 ): Promise<void> {
   await run("readwrite", (store) => {
     const request = store.get(id);

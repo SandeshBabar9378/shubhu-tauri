@@ -838,9 +838,76 @@ object ShubhuPublicDownloads {
   /** Shown in Settings; built from the same folder the publisher writes to. */
   fun downloadsFolderLabel(): String = "Internal Storage/$ROOT/Downloads"
 
-  fun publishDownload(ctx: Context, title: String, source: File, mimeType: String?): JSONObject {
-    val safeTitle = ShubhuPublicStorage.sanitizeFolderName(title.trim(), "Song")
-    return publishAudio(ctx, title, source, mimeType, "Downloads/$safeTitle")
+  @Synchronized
+  fun publishDownload(
+    ctx: Context, title: String, source: File, mimeType: String?, destination: String? = null,
+  ): JSONObject {
+    val collection = destination?.let { runCatching { JSONObject(it) }.getOrNull() }
+    val id = collection?.optString("id").orEmpty()
+    val kind = collection?.optString("kind").orEmpty()
+    val name = collection?.optString("title").orEmpty()
+    var folder = "Downloads"
+    if (id.isNotBlank() && name.isNotBlank() && kind in setOf("playlist", "album", "mix", "liked", "podcast")) {
+      val prefs = ctx.getSharedPreferences("shubhu_download_folders", Context.MODE_PRIVATE)
+      val key = "$kind:$id"
+      val previous = prefs.getString(key, null)
+      if (previous != null) {
+        folder = previous
+      } else {
+        val base = ShubhuPublicStorage.sanitizeFolderName(name, "Collection").trimStart('.').ifBlank { "Collection" }.take(70)
+        val used = prefs.all.values.filterIsInstance<String>().toSet() + "Downloads"
+        folder = ShubhuPublicStorage.uniqueFolderName(base, used)
+        if (!prefs.edit().putString(key, folder).commit()) {
+          return errorJson("folder_unavailable", "Could not save the collection's download folder.")
+        }
+      }
+    }
+    return publishAudio(ctx, title, source, mimeType, "Downloads/$folder")
+  }
+
+  /** Retire a prior song-folder copy only when both files match app receipts. */
+  @Synchronized
+  fun retireSongFolderCopy(ctx: Context, oldUri: String, newUri: String, title: String): Boolean {
+    if (oldUri.isBlank() || newUri.isBlank() || oldUri == newUri) return false
+    val prefs = ctx.getSharedPreferences("shubhu_public_copies", Context.MODE_PRIVATE)
+    val receipts = prefs.all.values.mapNotNull {
+      (it as? String)?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+    }
+    val root = "$ROOT/Downloads/"
+    val legacyFolder = root + ShubhuPublicStorage.sanitizeFolderName(title.trim(), "Song") + "/"
+    fun valid(value: String, folder: (String) -> Boolean): Pair<Uri, JSONObject>? {
+      val uri = Uri.parse(value)
+      val receipt = receipts.firstOrNull {
+        it.optString("uri") == value && folder(it.optString("relativePath"))
+      } ?: return null
+      if (!hasPublicCopy(ctx, value, receipt.optLong("bytes"))) return null
+      val hash = runCatching { ctx.contentResolver.openInputStream(uri)?.let { digest(it) } }.getOrNull()
+      if (hash.isNullOrEmpty() || hash != receipt.optString("sha256")) return null
+      return uri to receipt
+    }
+    val (old, receipt) = valid(oldUri) { it == legacyFolder } ?: return false
+    val (_, replacement) = valid(newUri) {
+      it.startsWith(root) && it.removePrefix(root).trimEnd('/').let { name -> name.isNotEmpty() && '/' !in name }
+    } ?: return false
+    val sourceDigests = prefs.all.entries.mapNotNull { (key, value) ->
+      if (value == receipt.toString()) key.substringAfterLast(':') else null
+    }.toSet()
+    val sameSource = prefs.all.entries.any { (key, value) ->
+      value == replacement.toString() && key.substringAfterLast(':') in sourceDigests
+    }
+    if (!sameSource) return false
+    return runCatching {
+      when (old.scheme) {
+        "content" -> old.authority == "media" && ctx.contentResolver.delete(old, null, null) == 1
+        "file" -> {
+          val file = old.path?.let(::File)?.canonicalFile ?: return@runCatching false
+          val music = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+          val expected = File(music, legacyFolder.removePrefix("Music/")).canonicalFile
+          file.parentFile == expected && file.delete()
+        }
+        else -> false
+      }
+    }.getOrDefault(false)
   }
 
   /** Inspect the actual container and codec; the provider's MIME may be wrong. */
@@ -1255,12 +1322,14 @@ object ShubhuPublicDownloads {
       return errorJson("not_found", "No downloaded offline copy was found for this song.")
     }
     val cat = ShubhuPublicStorage.sanitizeFolderName(category.trim().ifEmpty { "Downloads" }, "Downloads")
+    if (cat.equals("Downloads", ignoreCase = true)) {
+      return publishDownload(ctx, title, file, mimeType)
+    }
     val subParts = folder.orEmpty().split('/')
       .map { ShubhuPublicStorage.sanitizeFolderName(it.trim(), "").trim() }
       .filter { it.isNotEmpty() }
     val relativeFolder = when {
       subParts.isNotEmpty() -> "$cat/${subParts.joinToString("/")}"
-      cat == "Downloads" -> "$cat/${ShubhuPublicStorage.sanitizeFolderName(title.trim(), "Song")}"
       else -> cat
     }
     return publishAudio(ctx, title, file, mimeType, relativeFolder)

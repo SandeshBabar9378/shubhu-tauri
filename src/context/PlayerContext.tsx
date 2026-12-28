@@ -685,13 +685,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     () => downloadManager.getSnapshot().records,
   );
   const displayDownloads = React.useMemo(() => {
-    const durations = new Map(downloadRecords.filter(row => row.durationMeasured).map(row => [row.id, row.duration]));
+    const records = new Map(downloadRecords.map(row => [row.id, row]));
     let changed = false;
     const tracks = downloads.map(track => {
-      const duration = durations.get(track.id);
-      if (duration === undefined || duration === track.duration) return track;
+      const record = records.get(track.id);
+      const duration = record?.durationMeasured ? record.duration ?? track.duration : track.duration;
+      if (duration === track.duration && !record?.localArtwork) return track;
       changed = true;
-      return { ...track, duration };
+      return { ...track, duration, localArtwork: record?.localArtwork };
     });
     return changed ? tracks : downloads;
   }, [downloads, downloadRecords]);
@@ -1846,6 +1847,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             autoplay: false,
             title: track.title,
             artist: track.artist,
+            album: track.album,
             artworkUrl: resolveNativeArtworkUrl(track, videoId),
             quality: getActiveAudioQuality(),
           });
@@ -2564,6 +2566,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         autoplay: wasPlaying,
         title: track.title,
         artist: track.artist,
+        album: track.album,
         artworkUrl: resolveNativeArtworkUrl(track, videoId),
         quality: getActiveAudioQuality(),
       });
@@ -3120,6 +3123,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           autoplay: true,
           title: playbackTrack.title,
           artist: playbackTrack.artist,
+          album: playbackTrack.album,
           artworkUrl: resolveNativeArtworkUrl(playbackTrack, candidateId),
           quality: getActiveAudioQuality(),
           localBlob: localBlob ?? undefined,
@@ -3129,14 +3133,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             selected: track.id,
             options: { shuffle: isShuffleRef.current && !options?.shuffleOrder, repeat: offlineRepeat(), sleep: sleepAtEndOfSongRef.current },
             items: activeQueue.map(item => ({
-              id: item.id, title: item.title, artist: item.artist,
+              id: item.id, title: item.title, artist: item.artist, album: item.album,
               uri: getTrackContentUri(item) ?? undefined,
+              artworkUri: item.coverUrl.startsWith("content://") ? item.coverUrl : undefined,
               audio: async () => {
                 const record = await audioStorage.get(item.id);
                 if (!record) return null;
                 const copy = record.publicStorage;
                 return {
-                  blob: record.blob, key: `${item.id}:${record.savedAt}:${record.blob.size}`,
+                  blob: record.blob, artwork: record.localArtwork, key: `${item.id}:${record.savedAt}:${record.blob.size}`,
                   published: copy?.status === "published" && copy.uri && copy.bytes ? { uri: copy.uri, bytes: copy.bytes } : undefined,
                 };
               },
@@ -3190,6 +3195,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             autoplay: true,
             title: playbackTrack.title,
             artist: playbackTrack.artist,
+            album: playbackTrack.album,
             artworkUrl: resolveNativeArtworkUrl(playbackTrack, candidateId),
             quality: getActiveAudioQuality(),
           });
@@ -4267,6 +4273,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (nativeEngineRef.current && ytPlayerRef.current === nativeEngineRef.current) {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
+      return;
+    }
     navigator.mediaSession.metadata = currentTrack
       ? new MediaMetadata({
           title: currentTrack.title,
@@ -4287,13 +4298,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (nativeEngineRef.current && ytPlayerRef.current === nativeEngineRef.current) return;
     navigator.mediaSession.playbackState = currentTrack ? (isPlaying ? "playing" : "paused") : "none";
   }, [isPlaying, currentTrack]);
 
+  const currentArtwork = downloadRecords.find(record => record.id === currentTrack?.id)?.localArtwork;
+  const displayCurrentTrack = currentTrack && currentArtwork ? { ...currentTrack, localArtwork: currentArtwork } : currentTrack;
   return (
     <PlayerContext.Provider
       value={{
-        currentTrack, isPlaying, queue, currentIndex,
+        currentTrack: displayCurrentTrack, isPlaying, queue, currentIndex,
         currentTime, duration, volume, isMuted,
         isShuffle, isRepeat: isRepeat || repeatAll, repeatMode: repeatAll ? "all" : isRepeat ? "one" : "off", isResolving,
         user, likedSongIds, playlists, savedPlaylists, savedAlbums, savedPodcasts,

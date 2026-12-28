@@ -940,6 +940,13 @@ object ShubhuPlayer {
     p.setWakeMode(C.WAKE_MODE_LOCAL)
 
     val wrapped = object : ForwardingPlayer(p) {
+      // Notification creation reads the session player directly. Its current
+      // queue item can change before the controller's metadata snapshot does.
+      override fun getMediaMetadata(): MediaMetadata =
+        p.currentMediaItem?.mediaMetadata?.takeIf { !it.title.isNullOrBlank() }
+          ?: super.getMediaMetadata()
+
+
       override fun getAvailableCommands(): Player.Commands =
         super.getAvailableCommands().buildUpon()
           .add(Player.COMMAND_SEEK_TO_NEXT)
@@ -1057,10 +1064,11 @@ object ShubhuPlayer {
   private var localTransitionReason: Int? = null
   private val failedLocalIds = linkedSetOf<String>()
 
-  private fun mediaItem(src: String, title: String?, artist: String?, artworkUrl: String?, id: String = ""): MediaItem {
+  private fun mediaItem(src: String, title: String?, artist: String?, artworkUrl: String?, id: String = "", album: String? = null): MediaItem {
     val metadata = MediaMetadata.Builder().apply {
       if (!title.isNullOrBlank()) setTitle(title)
       if (!artist.isNullOrBlank()) setArtist(artist)
+      if (!album.isNullOrBlank()) setAlbumTitle(album)
       if (!artworkUrl.isNullOrBlank()) {
         runCatching { Uri.parse(artworkUrl) }.onSuccess { setArtworkUri(it) }
       }
@@ -1068,7 +1076,7 @@ object ShubhuPlayer {
     return MediaItem.Builder().setUri(src).setMediaId(id).setMediaMetadata(metadata).build()
   }
 
-  fun setSource(ctx: Context, src: String, title: String?, artist: String?, artworkUrl: String?) {
+  fun setSource(ctx: Context, src: String, title: String?, artist: String?, artworkUrl: String?, id: String = "", album: String? = null) {
     ensure(ctx)
     val p = exo ?: return
     localQueue = false
@@ -1079,7 +1087,7 @@ object ShubhuPlayer {
     p.shuffleModeEnabled = false
     p.setPauseAtEndOfMediaItems(false)
     lastError = null
-    p.setMediaItem(mediaItem(src, title, artist, artworkUrl))
+    p.setMediaItem(mediaItem(src, title, artist, artworkUrl, id, album))
     p.prepare()
   }
 
@@ -1090,7 +1098,7 @@ object ShubhuPlayer {
       val row = payload.getJSONObject(i)
       val uri = Uri.parse(row.getString("uri"))
       require(uri.scheme == "file" || uri.scheme == "content") { "Offline queue entries must be local." }
-      mediaItem(uri.toString(), row.optString("title"), row.optString("artist"), row.optString("artworkUrl"), row.getString("id"))
+      mediaItem(uri.toString(), row.optString("title"), row.optString("artist"), row.optString("artworkUrl"), row.getString("id"), row.optString("album"))
     }
     val index = items.indexOfFirst { it.mediaId == selected }
     require(index >= 0) { "The selected local file is unavailable." }
@@ -1181,6 +1189,23 @@ object ShubhuPlayer {
 }
 
 class ShubhuPlaybackService : MediaSessionService() {
+  private var observedPlayer: Player? = null
+  private val nativeTransitions = object : Player.Listener {
+    override fun onEvents(player: Player, events: Player.Events) {
+      // Media3 1.4.1's notification listener refreshes on metadata, state and
+      // timeline changes. A transition alone does not request an update.
+      if (!events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || events.containsAny(
+        Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+        Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_TIMELINE_CHANGED,
+      )) return
+      val session = ShubhuPlayer.sessionOrNull() ?: return
+      if (!isSessionAdded(session)) return
+      val foreground = player.playWhenReady &&
+        (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+      onUpdateNotification(session, foreground)
+    }
+  }
+
   override fun onCreate() {
     super.onCreate()
     val provider = DefaultMediaNotificationProvider.Builder(applicationContext)
@@ -1194,6 +1219,7 @@ class ShubhuPlaybackService : MediaSessionService() {
     ShubhuPlayer.sessionOrNull()?.let { session ->
       if (!isSessionAdded(session)) addSession(session)
     }
+    observedPlayer = ShubhuPlayer.playerOrNull()?.also { it.addListener(nativeTransitions) }
     Log.i(NATIVE_TAG, "playback service created")
   }
 
@@ -1212,6 +1238,8 @@ class ShubhuPlaybackService : MediaSessionService() {
   }
 
   override fun onDestroy() {
+    observedPlayer?.removeListener(nativeTransitions)
+    observedPlayer = null
     Log.i(NATIVE_TAG, "playback service destroyed")
     super.onDestroy()
   }
@@ -1411,7 +1439,8 @@ class ShubhuNativeBridge(private val activity: Activity) {
   private val downloadPool = Executors.newFixedThreadPool(2)
   @Volatile private var downloadWakeLock: PowerManager.WakeLock? = null
 
-  private class PublishJob(val file: File, val title: String, val mimeType: String?)
+  private class PublishJob(val file: File, val title: String, val mimeType: String?, val destination: String?)
+  private val downloadDestinations = java.util.concurrent.ConcurrentHashMap<String, String>()
   private val publishJobs = ConcurrentHashMap<String, PublishJob>()
   // Publishing can remux or hash a large file. Keep the WebView responsive by
   // finishing on a bounded native worker, then return the verified receipt.
@@ -1522,13 +1551,17 @@ class ShubhuNativeBridge(private val activity: Activity) {
   }
 
   @JavascriptInterface
-  fun setSource(src: String?, title: String?, artist: String?, artworkUrl: String?): String = onMain {
+  fun setSource(src: String?, title: String?, artist: String?, artworkUrl: String?): String =
+    setTrackSource(src, title, artist, artworkUrl, "", null)
+
+  @JavascriptInterface
+  fun setTrackSource(src: String?, title: String?, artist: String?, artworkUrl: String?, id: String, album: String?): String = onMain {
     val clean = src?.trim().orEmpty()
     if (clean.isEmpty()) {
       return@onMain fail("src is required")
     }
     Log.i(NATIVE_TAG, "setSource host=${runCatching { URL(clean).host }.getOrDefault("local")} title=$title")
-    ShubhuPlayer.setSource(appContext, clean, title, artist, artworkUrl)
+    ShubhuPlayer.setSource(appContext, clean, title, artist, artworkUrl, id, album)
     ok(stateJson())
   }
 
@@ -1746,13 +1779,21 @@ class ShubhuNativeBridge(private val activity: Activity) {
     return JSONObject().put("ok", true).put("verified", verified).toString()
   }
 
+  @JavascriptInterface
+  fun retireSongFolderCopy(oldUri: String, newUri: String, title: String): Boolean =
+    ShubhuPublicDownloads.retireSongFolderCopy(appContext, oldUri, newUri, title)
+
   // ── Public publish of bytes the web layer already downloaded ─────────────
   // Direct-URL sources (not resolved by the native YouTube resolver) arrive in
   // the web layer first. These chunk calls hand the same bytes to the MediaStore
   // publisher so they also land in Music/Shubhu/Downloads.
 
   @JavascriptInterface
-  fun beginPublicPublish(jobId: String?, title: String?, mimeType: String?): String {
+  fun beginPublicPublish(jobId: String?, title: String?, mimeType: String?): String =
+    beginCollectionPublish(jobId, title, mimeType, null)
+
+  @JavascriptInterface
+  fun beginCollectionPublish(jobId: String?, title: String?, mimeType: String?, destination: String?): String {
     return try {
       val id = safeJobId(jobId)
       if (id.isEmpty() || id.length > 120) {
@@ -1768,7 +1809,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
         if (!file.createNewFile()) {
           fail("Could not create the publish file")
         } else {
-          publishJobs[id] = PublishJob(file, title?.trim().orEmpty().ifEmpty { "Song" }, mimeType)
+          publishJobs[id] = PublishJob(file, title?.trim().orEmpty().ifEmpty { "Song" }, mimeType, destination)
           JSONObject().put("ok", true).toString()
         }
       }
@@ -1799,7 +1840,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     val id = safeJobId(jobId)
     val job = publishJobs.remove(id) ?: return fail("Unknown publish job")
     return try {
-      val result = ShubhuPublicDownloads.publishDownload(appContext, job.title, job.file, job.mimeType)
+      val result = ShubhuPublicDownloads.publishDownload(appContext, job.title, job.file, job.mimeType, job.destination)
       Log.i(
         NATIVE_TAG,
         "finishPublicPublish id=$id ok=${result.optBoolean("ok")} path=${result.optString("publicPath")} error=${result.optString("error")}",
@@ -1958,6 +1999,14 @@ class ShubhuNativeBridge(private val activity: Activity) {
   }
 
   @JavascriptInterface
+  fun setDownloadDestination(jobId: String?, destination: String?) {
+    val id = safeJobId(jobId)
+    if (id.isEmpty()) return
+    if (destination.isNullOrBlank()) downloadDestinations.remove(id)
+    else downloadDestinations[id] = destination
+  }
+
+  @JavascriptInterface
   fun startDownload(jobId: String?, videoId: String?, quality: String?): String {
     val video = videoId?.trim().orEmpty()
     val safeId = safeJobId(jobId)
@@ -2033,6 +2082,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
   fun finishDownload(jobId: String?): String {
     val id = safeJobId(jobId)
     val state = downloads.remove(id) ?: return JSONObject().put("ok", true).toString()
+    val destination = downloadDestinations.remove(id)
     val wasDone = state.status == "done" && !state.cancelled
     val tempFile = state.file
     state.cancelled = true
@@ -2041,7 +2091,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
     state.file = null
     // Keep the existing download flow working: the frontend has already read
     // the temp file in chunks before calling finishDownload. Now publish the
-    // same completed file into public Music/Shubhu/Downloads/<Song>/ via
+    // same completed file into public Music/Shubhu/Downloads/<Collection>/ via
     // MediaStore, then remove the app-private temp copy so no duplicate
     // permanent copy is kept. The public copy survives uninstall.
     var publicResult: JSONObject? = null
@@ -2051,6 +2101,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
         downloadTitles[id] ?: "Song",
         tempFile,
         state.mimeType,
+        destination,
       )
       Log.i(NATIVE_TAG, "finishDownload id=$id public=${publicResult.optBoolean("ok")} path=${publicResult.optString("publicPath")} error=${publicResult.optString("error")}")
     }
@@ -2065,6 +2116,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
   @JavascriptInterface
   fun cancelDownload(jobId: String?): String {
     val id = safeJobId(jobId)
+    downloadDestinations.remove(id)
     val state = downloads[id]
     runCatching { downloadPartialMetadata(id).delete() }
     if (state == null) return JSONObject().put("ok", true).toString()
@@ -2080,6 +2132,7 @@ class ShubhuNativeBridge(private val activity: Activity) {
   @JavascriptInterface
   fun pauseDownload(jobId: String?): String {
     val id = safeJobId(jobId)
+    downloadDestinations.remove(id)
     downloads[id]?.let { state ->
       state.paused = true
       state.cancelled = true

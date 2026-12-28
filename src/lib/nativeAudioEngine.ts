@@ -43,8 +43,10 @@ interface NativeLocalQueueItem {
   id: string;
   title: string;
   artist: string;
+  album: string;
   uri?: string;
-  audio?: () => Promise<{ blob: Blob; key: string; published?: { uri: string; bytes: number } } | null>;
+  artworkUri?: string;
+  audio?: () => Promise<{ blob: Blob; key: string; artwork?: string; published?: { uri: string; bytes: number } } | null>;
 }
 
 interface NativeQueueOptions {
@@ -57,6 +59,7 @@ export interface NativeTrackRequest {
   videoId: string;
   title: string;
   artist: string;
+  album?: string;
   artworkUrl?: string;
   quality?: NativeStreamQuality;
   startSeconds?: number;
@@ -125,6 +128,7 @@ interface NativeBridgeResult {
 /** JavaScript interface injected by MainActivity in the Android shell. */
 interface ShubhuNativeBridge {
   initialize(): string;
+  setTrackSource?(src: string, title: string | null, artist: string | null, artworkUrl: string | null, id: string, album: string | null): string;
   setSource(src: string | null, title: string | null, artist: string | null, artworkUrl: string | null): string;
   play(): string;
   pause(): string;
@@ -352,14 +356,16 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
         case "initialize":
           raw = bridge.initialize();
           break;
-        case "set_source":
-          raw = bridge.setSource(
-            String(args?.src ?? ""),
-            args?.title == null ? null : String(args.title),
-            args?.artist == null ? null : String(args.artist),
-            args?.artworkUrl == null ? null : String(args.artworkUrl),
-          );
+        case "set_source": {
+          const src = String(args?.src ?? "");
+          const title = args?.title == null ? null : String(args.title);
+          const artist = args?.artist == null ? null : String(args.artist);
+          const artwork = args?.artworkUrl == null ? null : String(args.artworkUrl);
+          raw = bridge.setTrackSource
+            ? bridge.setTrackSource(src, title, artist, artwork, String(args?.id ?? ""), args?.album == null ? null : String(args.album))
+            : bridge.setSource(src, title, artist, artwork);
           break;
+        }
         case "play":
           raw = bridge.play();
           break;
@@ -519,6 +525,7 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
         for (const item of items) {
           if (disposed || gen !== generation) return;
           let uri = item.uri;
+          let artworkUrl = item.artworkUri;
           if (!uri && item.audio) {
             try {
               const record = await item.audio();
@@ -533,12 +540,20 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
                   uri = (existing && parseBridgeResult(existing).localUrl) ||
                     await uploadLocalBlob(bridge, record.key, record.blob);
                 }
+                if (record.artwork) {
+                  try {
+                    const blob = await (await fetch(record.artwork)).blob();
+                    const key = `art:${record.key}`;
+                    const cached = bridge.lookupLocalAudio?.(key, blob.size);
+                    artworkUrl = (cached && parseBridgeResult(cached).localUrl) || await uploadLocalBlob(bridge, key, blob);
+                  } catch { /* Audio can play without artwork. */ }
+                }
               }
             } catch (error) {
               console.warn("[NativeAudio] Could not stage offline track", item.id, errorMessage(error));
             }
           }
-          if (uri) prepared.push({ id: item.id, uri, title: item.title, artist: item.artist });
+          if (uri) prepared.push({ id: item.id, uri, title: item.title, artist: item.artist, album: item.album, artworkUrl });
         }
         if (disposed || gen !== generation) return;
         if (prepared.some(item => item.id === selected)) {
@@ -551,6 +566,9 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
             return;
           }
         }
+      }
+      if (request.localQueue && !request.contentUri && !request.localBlob) {
+        throw new Error("The selected offline audio is unavailable.");
       }
       if (request.localBlob && !request.contentUri && !bridge?.uploadLocalAudio) {
         throw new Error("The Android offline audio bridge is unavailable.");
@@ -565,6 +583,8 @@ export function createNativeAudioEngine(callbacks: NativeAudioCallbacks): Native
         src: streamUrl,
         title: request.title || "Shubhu",
         artist: request.artist || "",
+        album: request.album,
+        id: request.videoId,
         ...(request.artworkUrl ? { artworkUrl: request.artworkUrl } : {}),
       });
       if (disposed || gen !== generation) return;

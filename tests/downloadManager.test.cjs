@@ -13,11 +13,13 @@ const payload = new Uint8Array(2048); payload.set([0x49, 0x44, 0x33]);
 const record = (id, status) => ({ ...track(id), mimeType: "audio/webm", blob: new Blob([payload]), size: payload.length, savedAt: 1, publicStorage: { status } });
 const waitFor = async predicate => { for (let i = 0; i < 250; i++) { if (predicate()) return; await new Promise(r => setTimeout(r, 8)); } throw new Error("Timed out waiting for manager"); };
 function harness({ records = [], online = true, failPublish = [], failFetch = [], permissionRequired = false,
-  queueStorage = new Map(), partials = new Map(), respond } = {}) {
+  queueStorage = new Map(), partials = new Map(), respond, collectionPublishing = false } = {}) {
   const db = new Map(records.map(r => [r.id, r]));
   const failSet = new Set(failPublish);
   const transfer = new Map();
   const events = [];
+  const publications = [];
+  const retired = [];
   const scheduled = [];
   const networkEvents = new Map();
   const navigator = { onLine: online };
@@ -30,6 +32,21 @@ function harness({ records = [], online = true, failPublish = [], failFetch = []
     finishPublicPublish(id) { const bytes = transfer.get(id); transfer.delete(id); return JSON.stringify({ ok: !failSet.has(id), verified: !failSet.has(id), sourceBytes: bytes, bytes: bytes + 32, uri: "content://media/audio/1", publicPath: `Music/Shubhu/Downloads/${id}/${id}.ogg` }); },
     cancelPublicPublish(id) { transfer.delete(id); return '{"ok":true}'; },
   };
+  if (collectionPublishing) {
+    bridge.beginCollectionPublish = (id, title, mimeType, destination) => {
+      publications.push({ id, destination: destination ? JSON.parse(destination) : null });
+      return bridge.beginPublicPublish(id, title, mimeType);
+    };
+    const finish = bridge.finishPublicPublish;
+    bridge.finishPublicPublish = id => {
+      const result = JSON.parse(finish(id));
+      const { destination } = publications.at(-1);
+      const folder = destination?.title ?? "Downloads";
+      return JSON.stringify({ ...result, uri: `content://media/audio/${publications.length + 1}`,
+        publicPath: `Internal Storage/Music/Shubhu/Downloads/${folder}/${id}.ogg` });
+    };
+    bridge.retireSongFolderCopy = (...args) => { retired.push(args); return true; };
+  }
   const exports = {};
   const injected = {
     "./downloadOutcome": outcome,
@@ -49,7 +66,7 @@ function harness({ records = [], online = true, failPublish = [], failFetch = []
   });
   const manager = exports.downloadManager;
   manager.subscribe(snapshot => events.push(snapshot));
-  return { manager, db, failSet, events, scheduled, network(connected) { navigator.onLine = connected; networkEvents.get(connected ? "online" : "offline")?.(); }, fetchCount: () => fetchCount, maxFetch: () => maxFetch };
+  return { manager, db, failSet, events, scheduled, publications, retired, network(connected) { navigator.onLine = connected; networkEvents.get(connected ? "online" : "offline")?.(); }, fetchCount: () => fetchCount, maxFetch: () => maxFetch };
 }
 
 test("bulk queue deduplicates a shared job, skips stored tracks, bounds workers, and continues after failure", async () => {
@@ -201,4 +218,66 @@ test("a failed transfer is still available to retry after restart", async () => 
   assert.equal(restarted.manager.getSnapshot().jobs[0].status, "failed");
   assert.equal(restarted.manager.retry("retry"), true);
   await waitFor(() => restarted.manager.getSnapshot().jobs[0]?.status === "completed");
+});
+
+test("Android destination follows initiation context and standalone has no collection", async () => {
+  const groups = [
+    [{ id: "playlist:gym", kind: "playlist", title: "Gym Playlist" }, "playlist"],
+    [{ id: "album:album", kind: "album", title: "Album Name" }, "album"],
+    [{ id: "mix:daily", kind: "playlist", title: "Daily Mix 1" }, "mix"],
+    [{ id: "playlist:liked", kind: "playlist", title: "Liked Songs" }, "liked"],
+    [undefined, undefined],
+  ];
+  const h = harness({ collectionPublishing: true });
+  for (const [index, [group, kind]] of groups.entries()) {
+    const id = `song-${index}`;
+    await h.manager.enqueue([track(id)], group);
+    await waitFor(() => h.db.get(id)?.publicCopies);
+    assert.deepEqual(h.publications.at(-1).destination, group ? { ...group, kind } : null);
+    assert.equal(h.db.get(id).publicStorage.path, `Internal Storage/Music/Shubhu/Downloads/${group?.title ?? "Downloads"}/${id}.ogg`);
+  }
+});
+
+test("a shared transfer publishes once per real destination and reuses stored bytes on a later request", async () => {
+  const h = harness({ collectionPublishing: true });
+  const gym = { id: "playlist:gym", kind: "playlist", title: "Gym" };
+  const album = { id: "album:one", kind: "album", title: "Album" };
+  const mix = { id: "mix:one", kind: "playlist", title: "Mix" };
+  await h.manager.enqueue([track("shared")], gym);
+  await h.manager.enqueue([track("shared")], album);
+  await waitFor(() => h.db.get("shared")?.publicCopies?.[album.id]);
+  await h.manager.enqueue([track("shared")], mix);
+  await waitFor(() => h.db.get("shared")?.publicCopies?.[mix.id]);
+  const duplicate = await h.manager.enqueue([track("shared")], gym);
+  assert.deepEqual(Array.from(duplicate.duplicates), ["shared"]);
+  assert.equal(h.fetchCount(), 1);
+  assert.deepEqual(h.publications.map(row => row.destination.id), [gym.id, album.id, mix.id]);
+  assert.equal(h.db.get("shared").publicStorage.path, "Internal Storage/Music/Shubhu/Downloads/Gym/shared.ogg");
+});
+
+test("paused jobs keep their destination through restart with a partial collection", async () => {
+  const queueStorage = new Map();
+  const group = { id: "playlist:gym", kind: "playlist", title: "Gym", total: 100 };
+  const first = harness({ queueStorage, online: false, collectionPublishing: true });
+  await first.manager.enqueue([track("partial")], group);
+  assert.equal(first.manager.setPaused("partial", true), true);
+  const restarted = harness({ queueStorage, collectionPublishing: true });
+  await restarted.manager.hydrate();
+  assert.equal(restarted.manager.getSnapshot().jobs[0].status, "paused");
+  assert.equal(restarted.manager.setPaused("partial", false), true);
+  await waitFor(() => restarted.db.get("partial")?.publicCopies);
+  assert.equal(restarted.db.get("partial").groupTotal, 100);
+  assert.deepEqual(restarted.publications[0].destination, { id: group.id, title: group.title, kind: group.kind });
+});
+
+test("legacy publication recovers from its stored Blob and then retires the previous receipt", async () => {
+  const previous = { ...record("old", "published"), groupId: "playlist:gym", groupKind: "playlist",
+    groupTitle: "Gym", publicStorage: { status: "published", uri: "content://media/audio/1" } };
+  const h = harness({ records: [previous], online: false, collectionPublishing: true });
+  await h.manager.hydrate();
+  h.scheduled.forEach(fn => fn());
+  await waitFor(() => h.db.get("old")?.publicCopies);
+  assert.equal(h.fetchCount(), 0);
+  assert.equal(h.db.get("old").publicStorage.uri, "content://media/audio/2");
+  assert.deepEqual(h.retired, [["content://media/audio/1", "content://media/audio/2", "old"]]);
 });

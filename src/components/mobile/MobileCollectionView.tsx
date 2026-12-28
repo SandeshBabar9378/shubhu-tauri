@@ -420,7 +420,7 @@ export function MobileCollectionView({
                       >
                         <span className="shubhu-map-row-art">
                           <img
-                            src={offline ? artwork || getDefaultArtworkFallbackUrl() : getStableTrackArtworkUrl(track, "hq", mode)}
+                            src={getStableTrackArtworkUrl(track, "hq", mode)}
                             alt=""
                             crossOrigin={offline ? undefined : artworkCrossOrigin(getStableTrackArtworkUrl(track, "hq", mode))}
                             referrerPolicy="no-referrer"
@@ -447,7 +447,7 @@ export function MobileCollectionView({
                           )}
                         </span>
                       </button>
-                      <DownloadIndicator track={track} />
+                      <DownloadIndicator track={track} group={downloadGroup} />
                       <button
                         type="button"
                         className="shubhu-map-row-more"
@@ -470,8 +470,8 @@ export function MobileCollectionView({
         </div>
       )}
 
-      <MobileSongOptionsSheet track={sheetTrack} anchor={sheetAnchor} onClose={closeSongSheet} />
-      <MobileSongActionSheet track={actionSheetTrack} onClose={closeActionSheet} />
+      <MobileSongOptionsSheet downloadGroup={downloadGroup} track={sheetTrack} anchor={sheetAnchor} onClose={closeSongSheet} />
+      <MobileSongActionSheet downloadGroup={downloadGroup} track={actionSheetTrack} onClose={closeActionSheet} />
       <AddToPlaylistModal
         open={Boolean(addTrack)}
         track={addTrack}

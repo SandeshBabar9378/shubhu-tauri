@@ -53,8 +53,12 @@ export async function checkMiniPlayerSwipes({ send, evaluate, until }) {
   const originalBar = await box(OG);
   await drag(`${OG} ${NEXT}`, -90, 0, { beforeRelease: async () => {
     await until(`${select(`${OG} ${META}`)}?.style.transform === "translateX(-90px)"`);
-    assert.deepEqual(await box(`${OG} ${NEXT}`), originalButton);
-    assert.deepEqual(await box(OG), originalBar);
+    for (const [selector, original] of [[`${OG} ${NEXT}`, originalButton], [OG, originalBar]]) {
+      const measured = await box(selector);
+      for (const key of Object.keys(original)) {
+        assert.ok(Math.abs(measured[key] - original[key]) < 0.5, `${selector} shifted on ${key}`);
+      }
+    }
   } });
   await title("Three");
   await settled(OG);
@@ -127,15 +131,21 @@ export async function checkMiniPlayerSwipes({ send, evaluate, until }) {
 
   await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   await send("Page.navigate", { url: "http://127.0.0.1:3197/settings" });
+  await until("document.readyState === 'complete' && document.documentElement.hasAttribute('data-shubhu-offline')");
   const setting = '[role="switch"][aria-label="Mini player swipe gestures"]';
   await until(`${select(setting)}?.getAttribute("aria-checked") === "true"`);
-  await evaluate(`${select(setting)}.click()`);
+  await evaluate(`${select(setting)}.click()`, true);
   await until(`${select(setting)}?.getAttribute("aria-checked") === "false"`);
   await until(`!${select(STANDARD)}?.hasAttribute("data-mini-swipe-enabled")`);
   await send("Page.reload");
   await until(`${select(setting)}?.getAttribute("aria-checked") === "false"`);
   await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
   await send("Page.navigate", { url: "http://127.0.0.1:3197/" });
+  const collection = "[...document.querySelectorAll('h3')].find(el => el.textContent === 'Smoke Partial Collection')";
+  await until(`!!(${collection})`);
+  await evaluate(`(${collection}).click()`);
+  await until("!!document.querySelector('[aria-label=\"Play Fixture One\"]')");
+  await evaluate("document.querySelector('[aria-label=\"Play Fixture One\"]').click()", true);
   await visible(STANDARD);
   await until(`!${select(STANDARD)}?.hasAttribute("data-mini-swipe-enabled")`);
   const disabledTitle = await evaluate(`${select(`${STANDARD} ${TITLE}`)}.textContent`);

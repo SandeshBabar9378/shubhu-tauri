@@ -8,8 +8,8 @@ import { downloadByteProgress } from "@/lib/downloadOutcome";
 import { selectCollectionTracks } from "@/lib/downloadCollections";
 import type { Track } from "@/lib/types";
 
-export function DownloadIndicator({ track }: { track: Track }) {
-  const dl = useDownload(track);
+export function DownloadIndicator({ track, group }: { track: Track; group?: DownloadGroupInfo }) {
+  const dl = useDownload(track, group);
   if (!resolveTrackDownloadSource(track) && !dl.offline && !dl.job) return null;
   const failed = dl.publicIncomplete || dl.status === "failed" || dl.status === "cancelled" || dl.status === "unavailable" || !!dl.error;
   const done = dl.offline && !failed && !dl.busy && dl.status !== "paused";
@@ -24,10 +24,10 @@ export function DownloadControlIcon({ status, progress, complete, failed }: {
   status?: DownloadStatus; progress?: number; complete?: boolean; failed?: boolean;
 }) {
   if (status === "publishing") return <LoaderCircle size={18} className="animate-spin" />;
-  if (status === "queued" || status === "downloading" || status === "paused") {
+  if (status === "queued") return <Clock size={17} />;
+  if (status === "downloading" || status === "paused") {
     return <span className="relative inline-grid h-6 w-6 shrink-0 place-items-center" aria-hidden="true">
-      {status === "queued" ? <Clock size={21} opacity={0.45} /> :
-        progress === undefined ? <LoaderCircle size={22} className={status === "downloading" ? "animate-spin" : "opacity-40"} /> :
+      {progress === undefined ? <LoaderCircle size={22} className={status === "downloading" ? "animate-spin" : "opacity-40"} /> :
           <svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" opacity=".2" strokeWidth="2"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" pathLength="100" strokeDasharray={`${Math.min(100, progress * 100)} 100`} transform="rotate(-90 12 12)"/></svg>}
       {status === "paused" ? <Play size={9} className="absolute" fill="currentColor" /> : <Pause size={10} className="absolute" fill="currentColor" />}
     </span>;
@@ -49,13 +49,20 @@ export function CollectionDownloadButton({ tracks, group, className = "", onNoti
   const ids = new Set(eligible.map(track => track.id));
   const jobs = downloadJobs.filter(job => ids.has(job.id) || downloadManager.hasGroupRequest(group.id, job.id));
   const pending = jobs.filter(job => downloadManager.hasGroupRequest(group.id, job.id));
-  const android = typeof window !== "undefined" && "ShubhuNative" in window;
-  const completeTrack = (track: Track) => { const record = records.get(track.id); return !!record && record.playable !== false && (record.publicStorage?.status === "published" || (!android && !record.publicStorage)); };
+  const bridge = typeof window === "undefined" ? undefined :
+    (window as Window & { ShubhuNative?: { beginCollectionPublish?: unknown } }).ShubhuNative;
+  const groupReceipts = typeof bridge?.beginCollectionPublish === "function";
+  const groupReceipt = (track: Track) => groupReceipts
+    ? records.get(track.id)?.publicCopies?.[group.id] : records.get(track.id)?.publicStorage;
+  const completeTrack = (track: Track) => {
+    const record = records.get(track.id);
+    return !!record && record.playable !== false && (!bridge || groupReceipt(track)?.status === "published");
+  };
   const complete = eligible.length > 0 && eligible.every(completeTrack);
   const paused = downloadManager.isGroupPaused(group.id) || (pending.length > 0 && pending.every(job => job.status === "paused"));
   const transferring = pending.filter(job => job.status === "downloading");
   const allPublishing = pending.length > 0 && pending.every(job => job.status === "publishing");
-  const failed = !pending.length && jobs.some(job => job.status === "failed");
+  const failed = !pending.length && (eligible.some(track => groupReceipt(track)?.status === "failed") || jobs.some(job => job.status === "failed" && job.groupId === group.id));
   const progress = eligible.length && !transferring.some(job => !job.total)
     ? (eligible.filter(track => records.has(track.id)).length + pending.reduce((sum, job) =>
       sum + (records.has(job.id) ? 0 : downloadByteProgress(job.loaded, job.total) ?? 0), 0)) / eligible.length
@@ -63,7 +70,8 @@ export function CollectionDownloadButton({ tracks, group, className = "", onNoti
   const status = paused ? "paused" : allPublishing || starting ? "publishing" : transferring.length ? "downloading" : pending.length ? "queued" : undefined;
   const label = starting ? "Preparing download" : paused ? "Resume collection download" : allPublishing ? "Preparing public copies" : pending.length ? "Pause collection download" : complete ? "Downloaded" : failed ? "Retry collection download" : "Download";
   return <button type="button" className={className} aria-label={label} title={label} disabled={(!eligible.length && !loadTracks && !pending.length) || complete || allPublishing || starting}
-    onClick={async () => {
+    onClick={async (event) => {
+      event.stopPropagation();
       if (pending.length) { downloadManager.setGroupPaused(group.id, !paused); return; }
       setStarting(true);
       try {

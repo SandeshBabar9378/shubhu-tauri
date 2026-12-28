@@ -1,5 +1,5 @@
 "use client";
-import { OfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
+import { useOfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
 import { useConnectivity } from "@/lib/connectivity";
 import { CollectionDownloadButton } from "@/components/DownloadIndicator";
 
@@ -79,12 +79,19 @@ export function AlbumView({ id }: { id: string }) {
   const appleMobile = homeMode === "apple";
   // Header artwork follows the large tier; the hook re-renders on a change.
   useImageQuality();
-  const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
-  const [album, setAlbum] = useState<AlbumData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const playOptions = isOffline || mode === "low" ? { appendSimilar: false } : undefined;
+  const [onlineAlbum, setAlbum] = useState<AlbumData | null>(null);
+  const [onlineLoading, setLoading] = useState(true);
+  const [onlineError, setError] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
+
+  const local = useOfflineCollection(collectionId);
+  const album = isOffline
+    ? local.collection ? ({ id, title: local.collection.name, author: local.collection.author ?? "", thumbnail: local.artwork, trackCount: local.availableTracks.length, tracks: [] } as AlbumData) : null
+    : onlineAlbum;
+  const loading = !isOffline && onlineLoading;
+  const error = isOffline ? null : onlineError;
 
   useEffect(() => {
     if (isOffline) return;
@@ -134,12 +141,13 @@ export function AlbumView({ id }: { id: string }) {
 
   // Test fixtures keep their original Track fields (catalogue/API rows are lossy).
   const testTracks = id === TEST_ALBUM_ID ? getDownloadTestAlbum().tracks : [];
-  const tracks: Track[] = testTracks.length > 0
+  const tracks: Track[] = isOffline ? local.availableTracks : testTracks.length > 0
     ? testTracks
     : album
       ? album.tracks.map(toTrack)
       : [];
-  useCollectionManifest({ kind: "album", id: collectionId, title: album?.title ?? "Album", author: album?.author, artworkUrl: album?.thumbnail }, tracks, !isOffline && !loading && Boolean(album && !error));
+  const downloadGroup = { kind: "album", id: collectionId, title: album?.title ?? "Album", author: album?.author, artworkUrl: album?.thumbnail } as const;
+  useCollectionManifest(downloadGroup, tracks, !isOffline && !loading && Boolean(album && !error));
   const downloadedCount = tracks.filter((track) => offlineIds.has(track.id)).length;
 
 
@@ -213,7 +221,7 @@ export function AlbumView({ id }: { id: string }) {
     .filter(Boolean)
     .join(" • ");
 
-  if (isOffline) return <OfflineCollection id={collectionId} onBack={goDetailBack} />;
+
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
@@ -243,7 +251,8 @@ export function AlbumView({ id }: { id: string }) {
             artwork={album ? albumArtwork : null}
             metaLabel="Album"
             tracks={tracks}
-            downloadGroup={{ kind: "album", id: `album:${id}`, title: album?.title || "Album", artworkUrl: albumArtwork }}
+          offline={isOffline}
+            downloadGroup={isOffline ? undefined : { kind: "album", id: `album:${id}`, title: album?.title || "Album", artworkUrl: albumArtwork }}
             loading={loading}
             loadingText="Loading album…"
             error={!loading && !album ? error || "Album not found" : null}
@@ -254,8 +263,8 @@ export function AlbumView({ id }: { id: string }) {
             notice={downloadNotice}
             emptyTitle="No tracks found"
             onBack={goDetailBack}
-            menuItems={mobileMenuItems}
-            secondaryAction={{
+            menuItems={isOffline ? [] : mobileMenuItems}
+            secondaryAction={isOffline ? undefined : {
               active: isAlbumSaved,
               activeIcon: <Check aria-hidden="true" />,
               inactiveIcon: <Plus aria-hidden="true" />,
@@ -426,7 +435,7 @@ export function AlbumView({ id }: { id: string }) {
                   </div>
                 ) : (
                   tracks.map((track, index) => (
-                    <TrackRow key={track.id} track={track} index={index} queue={tracks} />
+                    <TrackRow downloadGroup={isOffline ? undefined : downloadGroup} key={track.id} track={track} index={index} queue={tracks} />
                   ))
                 )}
               </div>

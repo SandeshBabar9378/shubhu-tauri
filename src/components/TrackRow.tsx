@@ -9,6 +9,7 @@ import { Track } from "@/lib/types";
 import { usePlayer } from "@/context/PlayerContext";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";
 import { DownloadControlIcon, DownloadIndicator } from "@/components/DownloadIndicator";
+import type { DownloadGroupInfo } from "@/lib/downloadManager";
 import { useDownload } from "@/hooks/useDownload";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
@@ -21,6 +22,7 @@ interface TrackRowProps {
   track: Track;
   index: number;
   queue?: Track[];
+  downloadGroup?: DownloadGroupInfo;
   onPlayOverride?: () => void;
   showSimilarBadge?: boolean;
   playlistId?: string;
@@ -69,9 +71,9 @@ function setOptionsSheetChrome(hidden: boolean) {
   }
 }
 
-function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBadge, playlistId, wrapText = false, eagerArtwork = true, variant = 0, hideIndexOnMobile = false }: TrackRowProps) {
+function TrackRowComponent({ track, index, queue, downloadGroup, onPlayOverride, showSimilarBadge, playlistId, wrapText = false, eagerArtwork = true, variant = 0, hideIndexOnMobile = false }: TrackRowProps) {
   const router = useRouter();
-  const dl = useDownload(track);
+  const dl = useDownload(track, downloadGroup);
   const { mode } = useDataMode();
   // Subscribe to the image-quality store so a settings change rebuilds this
   // row's artwork URL without a reload. `quality` is read by the artwork helper.
@@ -386,7 +388,7 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
             {formatDuration(track.duration)}
           </span>
 
-          {DOWNLOADS_ENABLED && <DownloadIndicator track={track} />}
+          {DOWNLOADS_ENABLED && <DownloadIndicator track={track} group={downloadGroup} />}
           {/* Three-dot (MoreVertical) AFTER duration: always visible on mobile, visible on hover desktop */}
           <button
             onClick={(e) => {

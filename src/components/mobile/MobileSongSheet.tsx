@@ -25,13 +25,17 @@ import { markNotInterested } from "@/lib/songPreferences";
 import type { Track } from "@/lib/types";
 import "./MobileSongSheet.css";
 
+import type { DownloadGroupInfo } from "@/lib/downloadManager";
+
 function SongSheetDialog({
   track,
+  downloadGroup,
   anchor,
   onClose,
   onAddPlaylist,
 }: {
   track: Track;
+  downloadGroup?: DownloadGroupInfo;
   anchor: LongPressAnchor | null;
   onClose: () => void;
   onAddPlaylist: () => void;
@@ -39,7 +43,7 @@ function SongSheetDialog({
   const router = useRouter();
   const { mode } = useDataMode();
   const { likedSongIds, toggleLike, playNext, setAppQueue, queue } = usePlayer();
-  const download = useDownload(track);
+  const download = useDownload(track, downloadGroup);
 
   const liked = likedSongIds.has(track.id);
   const cover = getStableTrackArtworkUrl(track, "hq", mode);
@@ -227,10 +231,12 @@ function SongSheetDialog({
  */
 export function MobileSongOptionsSheet({
   track,
+  downloadGroup,
   anchor = null,
   onClose,
 }: {
   track: Track | null;
+  downloadGroup?: DownloadGroupInfo;
   anchor?: LongPressAnchor | null;
   onClose: () => void;
 }) {
@@ -255,6 +261,7 @@ export function MobileSongOptionsSheet({
         <SongSheetDialog
           key={track.id}
           track={track}
+          downloadGroup={downloadGroup}
           anchor={anchor}
           onClose={onClose}
           onAddPlaylist={() => {

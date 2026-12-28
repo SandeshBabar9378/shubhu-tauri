@@ -138,7 +138,7 @@ export function getDefaultArtworkFallbackUrl(): string {
  */
 export function normalizeArtworkUrl(url: string | null | undefined): string {
   const value = (url || "").trim();
-  if (value.startsWith("blob:")) return value;
+  if (value.startsWith("blob:") || value.startsWith("data:image/")) return value;
   if (isFallbackArtworkUrl(value) || !/^(https?:\/\/|\/)/i.test(value)) {
     return getDefaultArtworkFallbackUrl();
   }
@@ -148,11 +148,12 @@ export function normalizeArtworkUrl(url: string | null | undefined): string {
 }
 
 export function getTrackArtworkUrl(
-  track: { youtubeId?: string; coverUrl?: string } | null | undefined,
+  track: { youtubeId?: string; coverUrl?: string; localArtwork?: string } | null | undefined,
   quality: YouTubeArtworkQuality = "hq",
   mode: DataMode = "high",
   role: ArtworkRole = "list",
 ): string {
+  if (track?.localArtwork) return track.localArtwork;
   const youtubeUrl = track?.youtubeId
     ? getYouTubeArtworkUrl(track.youtubeId, quality, mode, role)
     : null;
@@ -172,7 +173,7 @@ export function getTrackArtworkUrl(
  * no call site has to guess a fallback quality that may also 404.
  */
 export function getTrackArtworkFallbackUrl(
-  _track: { youtubeId?: string; coverUrl?: string } | null | undefined,
+  _track: { youtubeId?: string; coverUrl?: string; localArtwork?: string } | null | undefined,
   _quality: YouTubeArtworkQuality = "hq",
   _mode: DataMode = "high",
 ): string {
@@ -192,13 +193,14 @@ export function getTrackArtworkFallbackUrl(
  * so the browser does not reload or blink the image.
  */
 export function getStableTrackArtworkUrl(
-  track: { youtubeId?: string; coverUrl?: string } | null | undefined,
+  track: { youtubeId?: string; coverUrl?: string; localArtwork?: string } | null | undefined,
   quality: YouTubeArtworkQuality = "hq",
   mode: DataMode = "high",
   role: ArtworkRole = "list",
 ): string {
   // Ignore the old shared fallback image so a track that has a YouTube id
   // always shows its real thumbnail instead of the party placeholder.
+  if (track?.localArtwork) return track.localArtwork;
   const rawCover = (track?.coverUrl || "").trim();
   const cover = isFallbackArtworkUrl(rawCover) ? "" : rawCover;
   // In data-saver, recompute the smallest YouTube thumbnail so artwork that

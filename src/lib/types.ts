@@ -17,6 +17,7 @@ export interface Track {
   artist: string;
   album: string;
   coverUrl: string;
+  localArtwork?: string;
   duration: number; // in seconds
   youtubeId?: string;
   artistId?: string;
