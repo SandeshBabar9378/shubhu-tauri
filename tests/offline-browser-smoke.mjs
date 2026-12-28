@@ -1,7 +1,11 @@
 // Run against a local production Next.js server and a disposable headless
 // Chromium profile. The test intercepts external and API requests and only
 // writes synthetic recordings into the test profile's IndexedDB.
+// Pass --mini-swipes to exercise touch gestures and preference persistence.
 import assert from "node:assert/strict";
+import { checkMiniPlayerSwipes } from "./mini-player-browser-check.mjs";
+
+const testSwipes = process.argv.includes("--mini-swipes");
 
 const [{ webSocketDebuggerUrl }] = await (await fetch("http://127.0.0.1:9316/json/list")).json();
 const socket = new WebSocket(webSocketDebuggerUrl);
@@ -57,7 +61,7 @@ try {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-    const audio = new ArrayBuffer(44 + 32000);
+    const audio = new ArrayBuffer(44 + ${testSwipes ? 1920000 : 32000});
     const bytes = new Uint8Array(audio);
     const format = new DataView(audio);
     const four = (offset, value) => bytes.set(new TextEncoder().encode(value), offset);
@@ -68,12 +72,12 @@ try {
     format.setUint16(32, 2, true); format.setUint16(34, 16, true);
     four(36, "data"); format.setUint32(40, bytes.length - 44, true);
     const artworkBlob = new Blob([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfpoAAAAASUVORK5CYII="), c => c.charCodeAt(0))], { type: "image/png" });
-    const tracks = ["One", "Unavailable", "Three"].map(title => ({ id: title.toLowerCase(), title: "Fixture " + title, artist: "Synthetic", album: "Test", coverUrl: "", duration: 2 }));
+    const tracks = ["One", "Unavailable", "Three"${testSwipes ? ', "Four"' : ""}].map(title => ({ id: title.toLowerCase(), title: "Fixture " + title, artist: "Synthetic", album: "Test", coverUrl: "", duration: ${testSwipes ? 120 : 2} }));
     await new Promise((resolve, reject) => {
       const tx = db.transaction(["collections", "audio"], "readwrite");
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error);
-      for (const track of [tracks[0], tracks[2]]) tx.objectStore("audio").put({
+      for (const track of tracks.filter(t => t.id !== "unavailable")) tx.objectStore("audio").put({
         ...track, savedAt: Date.now(), blob: new Blob([audio], { type: "audio/wav" }), size: bytes.length, mimeType: "audio/wav",
       });
       tx.objectStore("collections").put({
@@ -86,6 +90,10 @@ try {
       });
     });
     db.close();
+    if (${testSwipes}) {
+      localStorage.setItem("shubhu_theme", "og");
+      localStorage.removeItem("shubhu_mini_player_swipe");
+    }
     sessionStorage.setItem("shubhu_shell_nav_v1", JSON.stringify({ currentView: "library", stack: ["home"] }));
     return true;
   })()`);
@@ -133,11 +141,15 @@ try {
   assert.equal(await evaluate("document.body.innerText.includes('Fixture Unavailable')"), false);
   await evaluate("document.querySelector('[aria-label=\"Play Fixture One\"]').click()");
   await until("navigator.mediaSession.metadata?.title === 'Fixture One'");
-  await until("navigator.mediaSession.metadata?.title === 'Fixture Three'");
-  await new Promise(resolve => setTimeout(resolve, 2600));
-  assert.equal(await evaluate("navigator.mediaSession.metadata?.title"), "Fixture Three");
+  if (testSwipes) {
+    await checkMiniPlayerSwipes({ send, evaluate, until });
+  } else {
+    await until("navigator.mediaSession.metadata?.title === 'Fixture Three'");
+    await new Promise(resolve => setTimeout(resolve, 2600));
+    assert.equal(await evaluate("navigator.mediaSession.metadata?.title"), "Fixture Three");
+    console.log("Offline root reload, IndexedDB artwork, collection filtering, ordered auto-next and finite queue passed.");
+  }
   assert.deepEqual(streamRequests, []);
-  console.log("Offline root reload, IndexedDB artwork, collection filtering, ordered auto-next and finite queue passed.");
 } finally {
   socket.close();
 }
