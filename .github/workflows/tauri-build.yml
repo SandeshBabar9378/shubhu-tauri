@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       android_compile_only:
-        description: Verify Android native compilation without publishing a signed release APK
+        description: Build a debug APK for experimental testing without release signing secrets
         type: boolean
         default: false
   push:
@@ -355,8 +355,7 @@ jobs:
           (cd src-tauri/gen/android && timeout 240 ./gradlew -q shubhuKgpDiag --no-configuration-cache 2>&1 | grep -E "SHUBHU_KGP|What went wrong|Could not|error|Exception|FAILED" | head -8 || true)
           npm run tauri -- android build --apk --target aarch64 armv7
 
-      - name: Verify signed APK identity
-        if: ${{ !inputs.android_compile_only }}
+      - name: Verify APK identity and signature
         shell: bash
         run: |
           build_tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -375,9 +374,8 @@ jobs:
           done
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.android_compile_only }}
         with:
-          name: Shubhu-Experimental-Android-APK
+          name: ${{ inputs.android_compile_only && 'Shubhu-Experimental-Android-Debug-APK' || 'Shubhu-Experimental-Android-APK' }}
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
