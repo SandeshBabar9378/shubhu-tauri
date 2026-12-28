@@ -43,7 +43,11 @@ import { useDominantColor } from "@/hooks/useDominantColor";
 import { useNowPlayingColor } from "@/hooks/useNowPlayingColor";
 import { parseLRC, LyricLine } from "@/lib/lyrics";
 import { loadResolvedLyrics } from "@/lib/lyrics/resolveClient";
-import { DEFAULT_PROVIDER_ORDER, type ResolvedLyricsPayload } from "@/lib/lyrics/providers";
+import { DEFAULT_PROVIDER_ORDER, WORD_PROVIDER_ORDER, type ResolvedLyricsPayload } from "@/lib/lyrics/providers";
+import { loadOfflineLyricsForTrack, readSidecarRoman } from "@/lib/lyrics/offlineLyricsClient";
+import { sidecarToLyricLines, sidecarToResolvedPayload } from "@/lib/lyrics/lyricsSidecar";
+import { useTranscriptEnabled } from "@/lib/transcriptPreference";
+import { geminiFetch, GeminiKeyError } from "@/lib/gemini/geminiClient";
 import { BetterLyricsPanel } from "@/components/lyrics/BetterLyricsPanel";
 import {
   buildFallbackTranscripts,
@@ -174,7 +178,9 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
     isResolving,
     playbackRate,
     radioStation,
+    downloadRecords,
   } = usePlayer();
+  const { enabled: transcriptEnabled } = useTranscriptEnabled();
 
   // ─── Drag-to-minimize (desktop only) ───────────────────────────────
   const dragRef = useRef<{
@@ -415,9 +421,9 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
   }, [currentTrack?.id, isOpen, mode]);
 
   // Multi-provider lyrics resolution: Better Lyrics, Unison, BiniLyrics,
-  // QQ (Portato), LRCLIB, NetEase and KuGou. Providers are tried in the
-  // default priority order. A failure keeps the existing LRC lyrics in place,
-  // so no fake sync is shown.
+  // QQ (Portato), LRCLIB, NetEase and KuGou. An offline sidecar (saved with
+  // the download) is shown immediately; when online, a line-synced result is
+  // shown first and a word-synced result upgrades it without stopping playback.
   useEffect(() => {
     if (!currentTrack || !isOpen) return;
 
@@ -429,35 +435,69 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
       setResolvedLyrics(null);
     }
     setLyricsSourceError(null);
-    setBetterLoading(true);
+    let cancelled = false;
 
-    loadResolvedLyrics({
-      signal: controller.signal,
-      order: [...DEFAULT_PROVIDER_ORDER],
-      query: {
-        title: currentTrack.title,
-        artist: currentTrack.artist || "",
-        album: currentTrack.album || "",
-        durationSec: Math.max(0, Math.round(currentTrack.duration || 0)),
-        videoId: currentTrack.youtubeId || null,
-      },
-    })
-      .then((result) => {
-        if (result.status === "aborted") return;
+    const query = {
+      title: currentTrack.title,
+      artist: currentTrack.artist || "",
+      album: currentTrack.album || "",
+      durationSec: Math.max(0, Math.round(currentTrack.duration || 0)),
+      videoId: currentTrack.youtubeId || null,
+    };
+    const record = downloadRecords.find((entry) => entry.id === trackKey);
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+    (async () => {
+      const sidecar = await loadOfflineLyricsForTrack(trackKey, record);
+      if (cancelled) return;
+      if (sidecar) {
+        const payload = sidecarToResolvedPayload(sidecar);
+        setResolvedLyrics(payload);
+        setLyricsData({ synced: payload.syncType !== "plain", lines: sidecarToLyricLines(sidecar), label: "Offline lyrics" });
+        const roman = readSidecarRoman(sidecar);
+        if (roman) setRomanTranscripts(roman);
+        setLoading(false);
+        setTranscriptionDisabled(false);
+        setBetterLoading(false);
+      }
+      if (offline) {
+        if (!sidecar) {
+          setBetterLoading(false);
+          setLyricsSourceError("Offline: lyrics are not saved for this song.");
+        }
+        return;
+      }
+      setBetterLoading(true);
+      try {
+        const result = await loadResolvedLyrics({
+          signal: controller.signal,
+          order: [...DEFAULT_PROVIDER_ORDER],
+          query,
+        });
+        if (result.status === "aborted" || cancelled) return;
         setBetterLoading(false);
         if (result.status === "ok") {
           setResolvedLyrics(result.payload);
           setLyricsSourceError(null);
+          // Line-synced result is on screen already; look for word timing in
+          // the background and upgrade only when a better result arrives.
+          if (result.payload.syncType !== "word") {
+            void loadResolvedLyrics({ order: [...WORD_PROVIDER_ORDER], query }).then((upgrade) => {
+              if (cancelled || upgrade.status !== "ok" || upgrade.payload.syncType !== "word") return;
+              setResolvedLyrics(upgrade.payload);
+            }).catch(() => {});
+          }
         } else {
-          if (trackChanged) setResolvedLyrics(null);
-          setLyricsSourceError(result.message);
+          if (trackChanged && !sidecar) setResolvedLyrics(null);
+          if (!sidecar) setLyricsSourceError(result.message);
         }
-      })
-      .catch(() => {
-        setBetterLoading(false);
-      });
+      } catch {
+        if (!cancelled) setBetterLoading(false);
+      }
+    })();
 
     return () => {
+      cancelled = true;
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by track id and open state on purpose
@@ -465,8 +505,8 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
 
   // Existing Roman transcript logic (same cache version and validation).
   useEffect(() => {
-    if (!lyricsData?.lines?.length || !currentTrack?.id) {
-      queueMicrotask(() => setRomanTranscripts([]));
+    if (!lyricsData?.lines?.length || !currentTrack?.id || !transcriptEnabled) {
+      if (!transcriptEnabled) queueMicrotask(() => setRomanTranscripts([]));
       return;
     }
     if (mode === "low" && transcriptForRef.current === lyricsData) return;
@@ -499,17 +539,29 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
       if (!cancelled) setTranscriptionDisabled(false);
     });
 
-    fetch("/api/transcribe", {
+    geminiFetch("/api/transcribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ songId: currentTrack.id, lines }),
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { transcriptions?: unknown; error?: string } | null) => {
+      .then(async (res) => {
+        const body = (await res.json().catch(() => null)) as {
+          transcriptions?: unknown;
+          error?: string;
+          code?: string;
+        } | null;
+        return { ok: res.ok, body };
+      })
+      .then(({ ok, body: data }) => {
         if (cancelled) return;
 
-        if (data?.error === "transcription disabled: no API key") {
+        if (!ok || data?.error === "transcription disabled: no API key" || data?.code === "missing_shared_key") {
           setTranscriptionDisabled(true);
+          setRomanTranscripts([]);
+          return;
+        }
+        if (data?.code === "invalid_key" || data?.code === "quota_exceeded" || data?.code === "rate_limited") {
+          // Clear provider error: keep original lyrics visible, no fake result.
           setRomanTranscripts([]);
           return;
         }
@@ -527,14 +579,19 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
           setRomanTranscripts(buildFallbackTranscripts(lines));
         }
       })
-      .catch(() => {
-        if (!cancelled) setRomanTranscripts(buildFallbackTranscripts(lines));
+      .catch((error) => {
+        if (cancelled) return;
+        if (error instanceof GeminiKeyError) {
+          setRomanTranscripts([]);
+          return;
+        }
+        setRomanTranscripts(buildFallbackTranscripts(lines));
       });
 
     return () => {
       cancelled = true;
     };
-  }, [lyricsData, currentTrack?.id, mode]);
+  }, [lyricsData, currentTrack?.id, mode, transcriptEnabled]);
 
   // Active line from playback time: setState only when the index changes.
   useEffect(() => {
@@ -1190,12 +1247,13 @@ export function NowPlayingFullscreen({ isOpen, onClose }: NowPlayingFullscreenPr
                         {lyricsData.lines.map((line, index) => {
                           const distance = Math.abs(index - activeIndex);
                           const originalIsLatin = !hasNonLatinLetters(line.text);
-                          const romanText = originalIsLatin
+                          const romanText = !transcriptEnabled || originalIsLatin
                             ? line.text
                             : romanTranscripts[index] || line.text;
                           const isSame =
                             romanText.trim().toLowerCase() === line.text.trim().toLowerCase();
-                          const regionalText = originalIsLatin || isSame ? "" : line.text;
+                          const regionalText =
+                            !transcriptEnabled || originalIsLatin || isSame ? "" : line.text;
                           return (
                             <LyricLineRow
                               key={`${line.time}-${index}`}

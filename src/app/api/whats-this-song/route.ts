@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  callGemini,
+  geminiErrorResponse,
+  type GeminiCallResult,
+} from "@/lib/gemini/geminiServer";
 
 /**
  * "What's this song?" — identifies a song from a short recording where the
@@ -13,15 +18,6 @@ import { NextRequest, NextResponse } from "next/server";
 interface IdentifyBody {
   audioBase64?: unknown;
   mimeType?: unknown;
-}
-
-interface GeminiResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{ text?: string }>;
-    };
-  }>;
-  error?: { code?: number; message?: string; status?: string };
 }
 
 interface IdentifyResult {
@@ -117,52 +113,34 @@ function normalizeResult(value: unknown): IdentifyResult | null {
 async function recognize(
   audioBase64: string,
   mimeType: string,
-  apiKey: string,
-): Promise<IdentifyResult | null> {
-  for (const model of MODELS) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
+  req: NextRequest,
+): Promise<{ result: IdentifyResult | null; error?: Extract<GeminiCallResult, { ok: false }> }> {
+  const call = await callGemini({
+    req,
+    models: MODELS,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    body: {
+      contents: [
+        {
+          parts: [
+            { text: PROMPT },
             {
-              parts: [
-                { text: PROMPT },
-                {
-                  inline_data: {
-                    mime_type: mimeType,
-                    data: audioBase64,
-                  },
-                },
-              ],
+              inline_data: {
+                mime_type: mimeType,
+                data: audioBase64,
+              },
             },
           ],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: "application/json",
-          },
-        }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-
-      if (!res.ok) continue;
-
-      const data = (await res.json()) as GeminiResponse;
-      const rawText = data?.candidates?.[0]?.content?.parts
-        ?.map((part) => part?.text ?? "")
-        .join("")
-        .trim();
-      if (!rawText) continue;
-
-      const parsed = normalizeResult(parseJsonObject(rawText));
-      if (parsed) return parsed;
-    } catch {
-      // Network error or timeout: try the next model.
-    }
-  }
-  return null;
+        },
+      ],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+      },
+    },
+  });
+  if (!call.ok) return { result: null, error: call };
+  return { result: normalizeResult(parseJsonObject(call.text)) };
 }
 
 export async function POST(req: NextRequest) {
@@ -184,14 +162,9 @@ export async function POST(req: NextRequest) {
   const requestedMime = typeof body?.mimeType === "string" ? body.mimeType.toLowerCase() : "audio/wav";
   const mimeType = ALLOWED_MIME.has(requestedMime) ? requestedMime : "audio/wav";
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    console.log("[whats-this-song] disabled: no API key");
-    return NextResponse.json({ error: "disabled" }, { status: 503 });
-  }
-
   const startedAt = Date.now();
-  const result = await recognize(audioBase64, mimeType, apiKey);
+  const { result, error } = await recognize(audioBase64, mimeType, req);
+  if (error) return geminiErrorResponse(error);
   if (!result) {
     return NextResponse.json({ error: "recognize_failed" }, { status: 502 });
   }

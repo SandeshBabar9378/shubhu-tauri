@@ -258,6 +258,64 @@ interface BiniResponse {
 
 const BINI_ALLOWED_HOSTS = new Set(["lrc.red", "lyrics-storage.binimum.org"]);
 
+function normalizeMeta(value: string | undefined | null): string {
+  return (value ?? "")
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/\b(?:official|video|audio|lyrics?|lyric|full|song|music|hd|4k)\b/g, " ")
+    .replace(/[^a-z0-9\u0900-\u097f\u0a00-\u0a7f\u0600-\u06ff ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const VERSION_WORDS = ["remix", "cover", "live", "karaoke", "instrumental", "acoustic", "lofi", "reprise", "mashup", "sped", "slowed", "reverb", "version", "edit"];
+
+/**
+ * Rejects wrong covers, remixes and different recordings. A version word is
+ * only allowed when the request itself asks for that version.
+ */
+export function candidateMatchesQuery(
+  query: LyricsQuery,
+  candidateTitle: string | undefined | null,
+  candidateArtist?: string | undefined | null,
+  candidateDurationSec?: number | undefined | null,
+): boolean {
+  const wantTitle = normalizeMeta(query.title);
+  const gotTitle = normalizeMeta(candidateTitle);
+  if (wantTitle && gotTitle) {
+    if (!gotTitle.includes(wantTitle) && !wantTitle.includes(gotTitle)) {
+      const wantTokens = wantTitle.split(" ").filter((token) => token.length > 1);
+      const gotTokens = new Set(gotTitle.split(" ").filter((token) => token.length > 1));
+      if (wantTokens.length > 0) {
+        const overlap = wantTokens.filter((token) => gotTokens.has(token)).length / wantTokens.length;
+        if (overlap < 0.6) return false;
+      }
+    }
+    const wantLower = query.title.toLowerCase();
+    const gotLower = (candidateTitle ?? "").toLowerCase();
+    for (const word of VERSION_WORDS) {
+      if (new RegExp(`\\b${word}\\b`).test(gotLower) && !new RegExp(`\\b${word}\\b`).test(wantLower)) {
+        return false;
+      }
+    }
+  }
+  const wantArtist = normalizeMeta(query.artist);
+  const gotArtist = normalizeMeta(candidateArtist);
+  if (wantArtist && gotArtist && !gotArtist.includes(wantArtist) && !wantArtist.includes(gotArtist)) {
+    const wantTokens = wantArtist.split(" ").filter((token) => token.length > 1);
+    const gotTokens = new Set(gotArtist.split(" ").filter((token) => token.length > 1));
+    if (wantTokens.length > 0) {
+      const overlap = wantTokens.filter((token) => gotTokens.has(token)).length / wantTokens.length;
+      if (overlap < 0.5) return false;
+    }
+  }
+  const target = query.durationSec && query.durationSec > 0 ? query.durationSec : 0;
+  if (target > 0 && typeof candidateDurationSec === "number" && candidateDurationSec > 0) {
+    if (Math.abs(candidateDurationSec - target) > 10) return false;
+  }
+  return true;
+}
+
 function pickBiniResult(
   results: BiniResult[],
   query: LyricsQuery,
@@ -268,6 +326,7 @@ function pickBiniResult(
 
   for (const result of results) {
     if (typeof result.lyricsUrl !== "string" || !result.lyricsUrl.trim()) continue;
+    if (!candidateMatchesQuery(query, result.track_name, result.artist_name, result.duration)) continue;
     let score = 0;
     const timing = (result.timing_type || "").toLowerCase();
     if (timing.includes("word") || timing.includes("syllable")) score += 4;
@@ -419,6 +478,11 @@ async function lrclibCandidate(
     if (typeof record.duration !== "number" || record.duration <= 0) return false;
     return Math.abs(record.duration - duration) <= 6;
   };
+
+  results = results.filter((record) =>
+    candidateMatchesQuery(query, record.trackName, record.artistName, record.duration),
+  );
+  if (results.length === 0) return null;
 
   const synced = results.filter(
     (record) => typeof record.syncedLyrics === "string" && record.syncedLyrics.trim().length > 0,
@@ -576,86 +640,209 @@ export type ResolveLyricsServerResult =
   | { ok: true; payload: ResolvedLyricsPayload }
   | { ok: false; attempts: ProviderAttempt[] };
 
+const STAGGER_MS = 160;
+const MAX_CONCURRENT_PROVIDERS = 3;
+const LINE_GRACE_MS = 1400;
+const OVERALL_DEADLINE_MS = 9000;
+
 export async function resolveLyrics(
   query: LyricsQuery,
-  options: { provider?: LyricsProviderId; order?: LyricsProviderId[]; signal?: AbortSignal } = {},
+  options: {
+    provider?: LyricsProviderId;
+    order?: LyricsProviderId[];
+    signal?: AbortSignal;
+    deadlineMs?: number;
+  } = {},
 ): Promise<ResolveLyricsServerResult> {
-  const order =
+  const order = (
     options.provider && LYRICS_PROVIDERS[options.provider]
       ? [options.provider]
       : options.order && options.order.length > 0
         ? options.order
-        : DEFAULT_PROVIDER_ORDER;
+        : DEFAULT_PROVIDER_ORDER
+  ).filter((provider) => Boolean(LYRICS_PROVIDERS[provider]));
+
+  if (order.length === 0) return { ok: false, attempts: [] };
+  if (options.signal?.aborted) return { ok: false, attempts: [] };
 
   const attempts: ProviderAttempt[] = [];
   const durationMs =
     query.durationSec && query.durationSec > 0 ? Math.round(query.durationSec * 1000) : undefined;
-  // Word timing is the best result. Line timing and plain text are kept as
-  // fallbacks while later providers are checked for better timing.
-  let lineFallback: ResolvedLyricsPayload | null = null;
-  let plainFallback: ResolvedLyricsPayload | null = null;
+  const deadlineMs = Math.max(1000, options.deadlineMs ?? OVERALL_DEADLINE_MS);
 
-  const hasWordProviderAfter = (index: number): boolean => {
-    for (let next = index + 1; next < order.length; next += 1) {
-      if (WORD_CAPABLE_PROVIDERS.has(order[next])) return true;
-    }
-    return false;
-  };
+  return new Promise<ResolveLyricsServerResult>((resolve) => {
+    let settled = false;
+    let nextIndex = 0;
+    let pending = 0;
+    let lineFallback: ResolvedLyricsPayload | null = null;
+    let plainFallback: ResolvedLyricsPayload | null = null;
+    const active = new Map<LyricsProviderId, AbortController>();
+    const timers: ReturnType<typeof setTimeout>[] = [];
 
-  for (let index = 0; index < order.length; index += 1) {
-    const provider = order[index];
-    if (!LYRICS_PROVIDERS[provider]) continue;
-    if (options.signal?.aborted) break;
-    try {
-      const candidate = await fetchProviderCandidate(provider, query, options.signal);
+    const clearTimers = () => {
+      for (const timer of timers.splice(0)) clearTimeout(timer);
+    };
+
+    const later = (fn: () => void, ms: number): void => {
+      const timer = setTimeout(() => {
+        const index = timers.indexOf(timer);
+        if (index >= 0) timers.splice(index, 1);
+        if (!settled) fn();
+      }, ms);
+      timers.push(timer);
+    };
+
+    const finish = (result: ResolveLyricsServerResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      for (const controller of active.values()) controller.abort();
+      active.clear();
+      options.signal?.removeEventListener("abort", onOuterAbort);
+      resolve(result);
+    };
+
+    const onOuterAbort = () => finish({ ok: false, attempts });
+    options.signal?.addEventListener("abort", onOuterAbort, { once: true });
+
+    const hasWordProviderPending = (): boolean => {
+      for (const provider of active.keys()) {
+        if (WORD_CAPABLE_PROVIDERS.has(provider)) return true;
+      }
+      for (let index = nextIndex; index < order.length; index += 1) {
+        if (WORD_CAPABLE_PROVIDERS.has(order[index])) return true;
+      }
+      return false;
+    };
+
+    const maybeFinish = () => {
+      if (settled) return;
+      const exhausted = pending === 0 && nextIndex >= order.length;
+      if (exhausted) {
+        if (lineFallback) finish({ ok: true, payload: lineFallback });
+        else if (plainFallback) finish({ ok: true, payload: plainFallback });
+        else finish({ ok: false, attempts });
+      }
+    };
+
+    const handleResult = (
+      provider: LyricsProviderId,
+      candidate: ProviderCandidate | null,
+      error?: unknown,
+    ) => {
+      if (settled) return;
+      if (error !== undefined) {
+        attempts.push({
+          provider,
+          reason: error instanceof Error ? error.message : "Provider failed",
+          kind: "error",
+        });
+        return;
+      }
       if (!candidate) {
         attempts.push({ provider, reason: "No lyrics found", kind: "miss" });
-        continue;
+        return;
       }
-      const lyrics = parseLyricsContent(candidate.text, candidate.format, {
-        durationMs,
-        language: candidate.language,
-      });
-      if (lyrics.lines.length === 0 && lyrics.untimedLines.length === 0) {
-        attempts.push({ provider, reason: "Empty lyrics", kind: "miss" });
-        continue;
+      try {
+        const lyrics = parseLyricsContent(candidate.text, candidate.format, {
+          durationMs,
+          language: candidate.language,
+        });
+        if (lyrics.lines.length === 0 && lyrics.untimedLines.length === 0) {
+          attempts.push({ provider, reason: "Empty lyrics", kind: "miss" });
+          return;
+        }
+        const syncType: LyricsSyncType = lyrics.isWordSynced
+          ? "word"
+          : lyrics.lines.length > 0
+            ? "line"
+            : "plain";
+        const payload: ResolvedLyricsPayload = {
+          provider,
+          providerLabel: LYRICS_PROVIDERS[provider].label,
+          lyrics,
+          syncType,
+          attribution: candidate.attribution,
+          fetchedAt: Date.now(),
+        };
+        if (syncType === "word") {
+          finish({ ok: true, payload });
+          return;
+        }
+        if (syncType === "line") {
+          if (!lineFallback) lineFallback = payload;
+          attempts.push({ provider, reason: "Line-synced (looking for word timing)", kind: "miss" });
+          // The first line-synced result is returned after a short grace window
+          // so word-synced providers still in flight can win the response.
+          if (!hasWordProviderPending()) {
+            finish({ ok: true, payload: lineFallback });
+            return;
+          }
+          const graceTimer = setTimeout(() => {
+            if (!settled && lineFallback) finish({ ok: true, payload: lineFallback });
+          }, LINE_GRACE_MS);
+          timers.push(graceTimer);
+          return;
+        }
+        if (!plainFallback) plainFallback = payload;
+        attempts.push({ provider, reason: "No timed lyrics", kind: "miss" });
+      } catch (parseError) {
+        attempts.push({
+          provider,
+          reason: parseError instanceof Error ? parseError.message : "Provider parse failed",
+          kind: "error",
+        });
       }
-      const syncType: LyricsSyncType = lyrics.isWordSynced
-        ? "word"
-        : lyrics.lines.length > 0
-          ? "line"
-          : "plain";
-      const payload: ResolvedLyricsPayload = {
-        provider,
-        providerLabel: LYRICS_PROVIDERS[provider].label,
-        lyrics,
-        syncType,
-        attribution: candidate.attribution,
-        fetchedAt: Date.now(),
-      };
+    };
 
-      if (syncType === "word") return { ok: true, payload };
-
-      if (syncType === "line") {
-        if (!lineFallback) lineFallback = payload;
-        attempts.push({ provider, reason: "Line-synced (looking for word timing)", kind: "miss" });
-        // Keep searching only while a later provider can still give word timing.
-        if (!hasWordProviderAfter(index)) return { ok: true, payload: lineFallback };
-        continue;
+    const launchNext = () => {
+      if (settled) return;
+      if (options.signal?.aborted) {
+        finish({ ok: false, attempts });
+        return;
       }
+      if (nextIndex >= order.length) {
+        maybeFinish();
+        return;
+      }
+      if (pending >= MAX_CONCURRENT_PROVIDERS) return;
 
-      if (!plainFallback) plainFallback = payload;
-      attempts.push({ provider, reason: "No timed lyrics", kind: "miss" });
-    } catch (error) {
-      attempts.push({
-        provider,
-        reason: error instanceof Error ? error.message : "Provider failed",
-        kind: "error",
-      });
-    }
-  }
+      const provider = order[nextIndex];
+      nextIndex += 1;
+      pending += 1;
+      const controller = new AbortController();
+      active.set(provider, controller);
+      const onOuterAbortChild = () => controller.abort();
+      options.signal?.addEventListener("abort", onOuterAbortChild, { once: true });
 
-  if (lineFallback) return { ok: true, payload: lineFallback };
-  if (plainFallback) return { ok: true, payload: plainFallback };
-  return { ok: false, attempts };
+      void (async () => {
+        try {
+          const candidate = await fetchProviderCandidate(provider, query, controller.signal);
+          if (!settled) handleResult(provider, candidate);
+        } catch (error) {
+          if (!settled) handleResult(provider, null, error);
+        } finally {
+          options.signal?.removeEventListener("abort", onOuterAbortChild);
+          active.delete(provider);
+          pending -= 1;
+          if (!settled) {
+            later(launchNext, 0);
+            maybeFinish();
+          }
+        }
+      })();
+
+      if (pending < MAX_CONCURRENT_PROVIDERS && nextIndex < order.length) {
+        later(launchNext, STAGGER_MS);
+      }
+    };
+
+    later(() => {
+      if (lineFallback) finish({ ok: true, payload: lineFallback });
+      else if (plainFallback) finish({ ok: true, payload: plainFallback });
+      else finish({ ok: false, attempts });
+    }, deadlineMs);
+
+    launchNext();
+  });
 }

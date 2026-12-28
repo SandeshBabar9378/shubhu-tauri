@@ -113,19 +113,35 @@ async function requestLyrics(key: string, options: ResolveLyricsOptions): Promis
   }
 
   let response: Response;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const onOuterAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      clearTimeout(timeout);
+      return { status: "aborted" };
+    }
+    options.signal.addEventListener("abort", onOuterAbort, { once: true });
+  }
   try {
     response = await fetch(`/api/lyrics/resolve?${toQueryString(options)}`, {
       method: "GET",
       headers: { Accept: "application/json" },
       cache: "no-store",
+      signal: controller.signal,
     });
   } catch {
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", onOuterAbort);
+    if (options.signal?.aborted) return { status: "aborted" };
     return {
       status: "error",
       code: "network_error",
       message: "Could not reach the lyrics service.",
     };
   }
+  clearTimeout(timeout);
+  options.signal?.removeEventListener("abort", onOuterAbort);
 
   let body: unknown = null;
   try {
@@ -185,6 +201,22 @@ async function requestLyrics(key: string, options: ResolveLyricsOptions): Promis
  * Resolves lyrics through the multi-provider engine.
  * Concurrent callers for the same track and source share one request.
  */
+/** Clears the in-memory and tab caches (manual retry / settings). */
+export function clearResolveLyricsCache(): void {
+  memory.clear();
+  if (typeof window === "undefined") return;
+  try {
+    const keys: string[] = [];
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index);
+      if (key?.startsWith(STORAGE_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) window.sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 export function loadResolvedLyrics(options: ResolveLyricsOptions): Promise<ResolveLyricsResult> {
   const key = cacheKey(options);
 

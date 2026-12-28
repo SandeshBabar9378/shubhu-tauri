@@ -273,6 +273,7 @@ export function BetterLyricsPanel({
   const [prefsState, setPrefsState] = useState<Prefs>(DEFAULT_PREFS);
   const [transcripts, setTranscripts] = useState<string[]>([]);
   const [transcriptDisabled, setTranscriptDisabled] = useState(false);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [isManual, setIsManual] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -310,13 +311,15 @@ export function BetterLyricsPanel({
   useEffect(() => {
     setTranscripts([]);
     setTranscriptDisabled(false);
+    setTranscriptError(null);
     if (!needsTranscript || !songId) return;
     let cancelled = false;
     const sourceLines = lyrics.lines.map((line) => line.text);
     loadTranscripts(songId, sourceLines).then((result) => {
       if (cancelled) return;
-      setTranscripts(result.transcriptions ?? []);
+      if (result.transcriptions) setTranscripts(result.transcriptions);
       setTranscriptDisabled(result.disabled);
+      setTranscriptError(result.errorCode && !result.disabled ? result.errorMessage || "Transcription unavailable" : null);
     });
     return () => {
       cancelled = true;
@@ -762,6 +765,11 @@ export function BetterLyricsPanel({
       {transcriptDisabled && (
         <p className="px-1 pb-1.5 text-[10px] text-amber-400/90 shrink-0">
           transcription disabled: no API key
+        </p>
+      )}
+      {transcriptError && (
+        <p className="px-1 pb-1.5 text-[10px] text-amber-400/90 shrink-0">
+          {transcriptError}
         </p>
       )}
 

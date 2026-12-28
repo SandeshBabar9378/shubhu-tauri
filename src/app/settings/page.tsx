@@ -64,6 +64,7 @@ declare global {
   }
 }
 import { DownloadSettings } from "@/components/DownloadSettings";
+import { AiAssistantSettings } from "@/components/settings/AiAssistantSettings";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeId } from "@/context/ThemeContext";
 import {
@@ -148,6 +149,7 @@ const NAV: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "playback", label: "Playback", icon: AudioLines },
   { id: "local-music", label: "Local Music", icon: Smartphone },
   { id: "data", label: "Data usage", icon: Gauge },
+  { id: "ai-assistant", label: "AI Assistant", icon: Sparkles },
   { id: "profile", label: "Your profile", icon: Sparkles },
 ];
 
@@ -156,6 +158,7 @@ const OG_NAV: typeof NAV = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "playback", label: "Playback", icon: AudioLines },
   { id: "data", label: "Data", icon: Gauge },
+  { id: "ai-assistant", label: "AI Assistant", icon: Sparkles },
   { id: "profile", label: "Profile", icon: User },
 ];
 
@@ -1455,6 +1458,16 @@ export default function SettingsPage() {
                   </div>
                 </section>
 
+                {/* AI Assistant — Gemini provider and custom API key */}
+                <section id="ai-assistant" className="shubhu-og-set-card scroll-mt-[96px]">
+                  <div className="shubhu-og-set-cardhead">
+                    <h2>AI Assistant</h2>
+                  </div>
+                  <div className="shubhu-og-set-rows shubhu-og-set-rows-flat">
+                    <AiAssistantSettings />
+                  </div>
+                </section>
+
                 {/* Advanced (hidden until 7 taps on the header avatar) */}
                 {advUnlocked && (
                   <section id="advanced" className="shubhu-og-set-card shubhu-og-adv-in scroll-mt-[96px]">
@@ -1941,6 +1954,16 @@ export default function SettingsPage() {
                   <p className="mt-1 break-words text-xs text-neutral-500">{downloadLocation}</p>
                 </div>
                 <DownloadSettings />
+              </SectionCard>
+
+              {/* AI Assistant */}
+              <SectionCard
+                id="ai-assistant"
+                icon={<Sparkles className="h-5 w-5" />}
+                title="AI Assistant"
+                description="Gemini provider, custom API key and quotas"
+              >
+                <AiAssistantSettings />
               </SectionCard>
 
               {/* Your Profile */}

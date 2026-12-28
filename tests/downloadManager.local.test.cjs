@@ -9,6 +9,9 @@ const ts = require("typescript");
 const outcome = require("../.tmp-carousel/downloadOutcome.js");
 const shellNavigation = require("../.tmp-carousel/shellNavigation.js");
 const source = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/lib/downloadManager.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+const notificationSource = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/lib/downloadNotification.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+const notificationExports = {};
+vm.runInNewContext(notificationSource, { exports: notificationExports, Set, Math, Number });
 const track = id => ({ id, title: id, artist: "Test", album: "Test", coverUrl: "", duration: 3 });
 const payload = new Uint8Array(2048); payload.set([0x49, 0x44, 0x33]);
 const record = (id, status) => ({ ...track(id), mimeType: "audio/webm", blob: new Blob([payload]), size: payload.length, savedAt: 1, publicStorage: { status } });
@@ -43,6 +46,14 @@ function harness({ records = [], online = true, failPublish = [], failFetch = []
   const injected = {
     "./downloadOutcome": outcome,
     "./shellNavigation": shellNavigation,
+    "./downloadNotification": notificationExports,
+    "@/lib/lyrics/offlineLyricsPrefs": { isDownloadLyricsWithSongsEnabled: () => false },
+    "@/lib/lyrics/offlineLyricsClient": {
+      saveLyricsForDownloadedTrack: async () => null,
+      deleteLyricsSidecarForCopy: async () => ({ ok: true }),
+      removeOfflineLyricsLocal: async () => {},
+      downloadMissingLyricsForRecords: async () => ({ total: 0, processed: 0, saved: 0, sidecarsVerified: 0, sidecarsFailed: 0, failed: 0, skipped: 0, alreadyHave: 0, messages: [] }),
+    },
     "@/lib/audioQuality": { getActiveAudioQuality: () => "medium" },
     "@/lib/videoId": { isValidVideoId: () => false },
     "./testDownloadProvider": { getDownloadTestFileSize: () => 2048, isDownloadTestTrack: () => true, resolveDownloadSource: t => t.id === "unavailable" ? null : ({ url: t.id, mimeType: "audio/mpeg", expectedSize: 2048, sourceId: "test-direct", label: "Synthetic" }) },
@@ -85,15 +96,15 @@ test("native pause and resume notification actions preserve queue and network po
   const storage = new Map([["shubhu_download_network", "wifi"]]);
   const h = harness({ nativeActions: actions, storage, transport });
   await h.manager.enqueue([track("one"), track("two")]);
-  assert.ok(h.notifications.at(-1).every(job => job.status === "waiting-network"));
+  assert.ok(h.notifications.at(-1).items.every(job => job.status === "waiting-network"));
   actions.push("pause"); h.intervals.forEach(poll => poll());
-  assert.ok(h.notifications.at(-1).every(job => job.status === "paused"));
+  assert.ok(h.notifications.at(-1).items.every(job => job.status === "paused"));
   actions.push("resume"); h.intervals.forEach(poll => poll());
-  assert.ok(h.notifications.at(-1).every(job => job.status === "waiting-network"));
+  assert.ok(h.notifications.at(-1).items.every(job => job.status === "waiting-network"));
   assert.equal(h.fetchCount(), 0);
   transport.value = "wifi"; h.intervals.forEach(poll => poll());
-  await waitFor(() => h.notifications.at(-1)?.every(job => job.status === "completed"));
-  assert.equal(h.notifications.at(-1).length, 2);
+  await waitFor(() => h.notifications.at(-1)?.items.every(job => job.status === "completed"));
+  assert.equal(h.notifications.at(-1).items.length, 2);
 });
 
 test("bulk queue deduplicates a shared job, skips stored tracks, bounds workers, and continues after failure", async () => {

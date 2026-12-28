@@ -21,6 +21,7 @@ import { useRouter } from "@/lib/appRouter";
 import { Play, Search, Settings, Star } from "lucide-react";
 import { useAppShell } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { AssistantSheet } from "@/components/assistant/AssistantSheet";
 import type { Track } from "@/lib/types";
 import { CURATED_TRACKS } from "@/lib/musicProvider";
 import {
@@ -55,6 +56,7 @@ export function MobileHomeApple() {
   const { isPlaying, playTrack } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
 
   const [recents, setRecents] = useState<Track[]>([]);
@@ -139,9 +141,14 @@ export function MobileHomeApple() {
       <div className="relative">
         {/* ── Quiet Apple-style header ─────────────────────────────────── */}
         <header className="flex items-center justify-between px-5 pt-[max(16px,env(safe-area-inset-top))]">
-          <span className="flex h-9 items-center" aria-label="Shubhu">
+          <button
+            type="button"
+            onClick={() => setAssistantOpen(true)}
+            className="flex h-9 cursor-pointer items-center"
+            aria-label="Open Shubhu AI Assistant"
+          >
             <EqualizerLogo playing={isPlaying} animated={mode !== "low" || isPlaying} />
-          </span>
+          </button>
           <div className="-mr-2 flex items-center">
             <button
               type="button"
@@ -245,6 +252,7 @@ export function MobileHomeApple() {
         {/* Replay — calendar week / month / year recaps (signed-in listeners only) */}
         <ReplaySection />
       </div>
+      <AssistantSheet open={assistantOpen} onClose={() => setAssistantOpen(false)} />
     </div>
   );
 }

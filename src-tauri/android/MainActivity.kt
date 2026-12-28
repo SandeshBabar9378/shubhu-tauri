@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -65,6 +66,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
@@ -80,6 +82,10 @@ private const val CHANNEL_PLAYBACK = "shubhu_playback"
 private const val NOTIF_PLAYBACK = 9501
 private const val CHANNEL_DOWNLOADS = "shubhu_downloads"
 private const val NOTIF_DOWNLOADS = 9502
+private const val DOWNLOAD_NOTIF_PREFS = "shubhu_download_notification"
+private const val KEY_DISMISSED_TERMINAL = "dismissed_terminal_signature"
+private const val KEY_LAST_POSTED = "last_posted_signature"
+private const val SHUBHU_VOICE_REQUEST = 7741
 
 class MainActivity : TauriActivity() {
   private var shubhuWebView: WebView? = null
@@ -88,7 +94,7 @@ class MainActivity : TauriActivity() {
   private val pendingDownloadActions = ConcurrentLinkedQueue<String>()
   private fun rememberDownloadAction(intent: Intent?) {
     val action = intent?.getStringExtra("shubhu_download_action") ?: return
-    if (action == "open" || action == "pause" || action == "resume") pendingDownloadActions.add(action)
+    if (action == "open" || action == "pause" || action == "resume" || action == "cancel" || action == "retry") pendingDownloadActions.add(action)
     intent.removeExtra("shubhu_download_action")
   }
   fun takeDownloadAction(): String = pendingDownloadActions.poll() ?: ""
@@ -213,8 +219,55 @@ class MainActivity : TauriActivity() {
     }, 1500L)
   }
 
+  fun startVoiceInput(languageTag: String?) {
+    Handler(Looper.getMainLooper()).post {
+      try {
+        val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+          putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+          putExtra(
+            android.speech.RecognizerIntent.EXTRA_LANGUAGE,
+            languageTag?.takeIf { it.isNotBlank() } ?: java.util.Locale.getDefault().toLanguageTag(),
+          )
+          putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+          putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Speak a command for Shubhu")
+        }
+        startActivityForResult(intent, SHUBHU_VOICE_REQUEST)
+      } catch (t: Throwable) {
+        deliverVoiceResult("", "unavailable")
+      }
+    }
+  }
+
+  private fun deliverVoiceResult(text: String, error: String) {
+    Handler(Looper.getMainLooper()).post {
+      val payload = JSONObject()
+        .put("ok", error.isEmpty())
+        .put("text", text)
+        .put("error", error)
+        .toString()
+      shubhuWebView?.evaluateJavascript(
+        "(function(){var d=${JSONObject.quote(payload)};if(typeof window.__shubhuVoiceResult==='function'){try{window.__shubhuVoiceResult(d)}catch(e){}}})()",
+        null,
+      )
+    }
+  }
+
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == SHUBHU_VOICE_REQUEST) {
+      val text = if (resultCode == RESULT_OK) {
+        data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty().trim()
+      } else ""
+      deliverVoiceResult(
+        text,
+        when {
+          resultCode != RESULT_OK -> "cancelled"
+          text.isEmpty() -> "no-speech"
+          else -> ""
+        },
+      )
+      return
+    }
     ShubhuPublicStorage.handleActivityResult(this, requestCode, resultCode, data)
   }
 }
@@ -1306,15 +1359,45 @@ private data class DownloadNote(
   val total: Long,
   val status: String,
   val error: String?,
+  val id: String = "",
 )
 
+private data class BuiltDownloadNotification(
+  val notification: Notification,
+  val signature: String,
+  val terminal: Boolean,
+  val hasRunning: Boolean,
+)
+
+/** Remembers dismissed terminal notifications so they are never auto-recreated. */
+class DownloadNotificationDismissReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context?, intent: Intent?) {
+    if (context == null) return
+    val signature = intent?.getStringExtra("signature") ?: return
+    context.applicationContext
+      .getSharedPreferences(DOWNLOAD_NOTIF_PREFS, Context.MODE_PRIVATE)
+      .edit()
+      .putString(KEY_DISMISSED_TERMINAL, signature)
+      .apply()
+    // Dismissal is notification-only: queue records, history and audio stay.
+  }
+}
+
 /**
- * One aggregated progress notification for all on-device downloads. The actual
- * byte transfer runs in the app process, kept alive by [ShubhuDownloadService]
- * (a foreground dataSync service) while a download is active.
+ * Aggregated, swipe-dismissible download notification driven by the real JS
+ * download queue. Active transfers show a determinate whole-batch progress bar
+ * and Pause all; manual pause shows the static two-bar icon plus Resume all /
+ * Cancel all; terminal states use static monochrome icons and are dismissible
+ * without being recreated. Independent from the Media3 playback notification.
  */
 object DownloadNotifier {
   private val notes = ConcurrentHashMap<String, DownloadNote>()
+
+  @Volatile private var queueNotes: List<DownloadNote>? = null
+  @Volatile private var queueProgress: Int? = null
+  @Volatile private var queueCompleted: Int? = null
+  @Volatile private var queueRemaining: Int? = null
+  @Volatile private var queueTotal: Int? = null
 
   fun ensureChannel(ctx: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -1331,6 +1414,9 @@ object DownloadNotifier {
     nm.createNotificationChannel(channel)
   }
 
+  private fun iconRes(ctx: Context, name: String, fallback: Int): Int =
+    ctx.resources.getIdentifier(name, "drawable", ctx.packageName).takeIf { it != 0 } ?: fallback
+
   private fun contentIntent(ctx: Context): PendingIntent? =
     ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
       it.putExtra("shubhu_download_action", "open")
@@ -1343,7 +1429,6 @@ object DownloadNotifier {
       )
     }
 
-  @Volatile private var queueNotes: Map<String, DownloadNote>? = null
   private fun actionIntent(ctx: Context, action: String, request: Int): PendingIntent? =
     ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
       it.putExtra("shubhu_download_action", action)
@@ -1351,79 +1436,257 @@ object DownloadNotifier {
       PendingIntent.getActivity(ctx, request, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-  fun syncQueue(ctx: Context, json: String) {
-    val array = JSONArray(json)
-    queueNotes = (0 until array.length()).associate { i ->
-      val row = array.getJSONObject(i)
-      val state = when(row.optString("status")) { "downloading", "publishing" -> "running"; "completed" -> "done"; "failed", "unavailable" -> "error"; else -> row.optString("status") }
-      row.optString("id") to DownloadNote(row.optString("title"), row.optLong("loaded"), row.optLong("total"), state, row.optString("error").takeIf { it.isNotBlank() })
-    }
-    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    if (queueNotes.isNullOrEmpty()) { nm.cancel(NOTIF_DOWNLOADS); return }
-    nm.notify(NOTIF_DOWNLOADS, build(ctx))
+  private fun deleteIntent(ctx: Context, signature: String): PendingIntent? {
+    val intent = Intent(ctx.applicationContext, DownloadNotificationDismissReceiver::class.java)
+      .putExtra("signature", signature)
+    return PendingIntent.getBroadcast(
+      ctx.applicationContext,
+      40,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
   }
 
-  fun build(ctx: Context): Notification {
+  private fun stopService(ctx: Context) {
+    runCatching {
+      ctx.applicationContext.stopService(Intent(ctx.applicationContext, ShubhuDownloadService::class.java))
+    }
+  }
+
+  private fun hasRunningWork(ctx: Context): Boolean =
+    notes.values.any { it.status == "running" } ||
+      (queueNotes?.any { it.status == "running" } == true)
+
+  /** Parses the JSON payload from the JS queue manager (object with items). */
+  fun syncQueue(ctx: Context, json: String) {
+    val trimmed = json.trim()
+    var progress: Int? = null
+    var completed: Int? = null
+    var remaining: Int? = null
+    var total: Int? = null
+    val array: JSONArray = if (trimmed.startsWith("[")) {
+      JSONArray(trimmed)
+    } else {
+      val root = JSONObject(trimmed.ifEmpty { "{}" })
+      if (root.has("progress") && !root.isNull("progress")) progress = root.optInt("progress")
+      if (root.has("completed") && !root.isNull("completed")) completed = root.optInt("completed")
+      if (root.has("remaining") && !root.isNull("remaining")) remaining = root.optInt("remaining")
+      if (root.has("total") && !root.isNull("total")) total = root.optInt("total")
+      root.optJSONArray("items") ?: JSONArray()
+    }
+    queueProgress = progress
+    queueCompleted = completed
+    queueRemaining = remaining
+    queueTotal = total
+    queueNotes = (0 until array.length()).map { i ->
+      val row = array.getJSONObject(i)
+      val state = when (row.optString("status")) {
+        "downloading", "publishing" -> "running"
+        "completed" -> "done"
+        "failed", "unavailable" -> "error"
+        "cancelled" -> "cancelled"
+        else -> row.optString("status")
+      }
+      DownloadNote(
+        row.optString("title"),
+        row.optLong("loaded"),
+        row.optLong("total"),
+        state,
+        row.optString("error").takeIf { it.isNotBlank() },
+        row.optString("id"),
+      )
+    }
+    if (queueNotes.isNullOrEmpty()) {
+      val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      nm.cancel(NOTIF_DOWNLOADS)
+      ctx.applicationContext
+        .getSharedPreferences(DOWNLOAD_NOTIF_PREFS, Context.MODE_PRIVATE)
+        .edit().remove(KEY_LAST_POSTED).apply()
+      stopService(ctx)
+      return
+    }
+    post(ctx)
+  }
+
+  fun build(ctx: Context): Notification = compute(ctx).notification
+
+  fun hasActiveWork(ctx: Context): Boolean = hasRunningWork(ctx)
+
+  private fun compute(ctx: Context): BuiltDownloadNotification {
     ensureChannel(ctx)
-    val queue = queueNotes
-    // Keep native byte progress live while the WebView is in the background.
-    // Only the JS durable-storage result can mark a queue item complete.
-    val all = queue?.map { (id, note) ->
-      val native = notes[id]
-      if (note.status == "running" && native?.status == "running") note.copy(loaded = native.loaded, total = native.total) else note
-    } ?: notes.values.toList()
+    val all = (queueNotes ?: notes.values.toList()).map { note ->
+      val native = notes[note.id] ?: notes.values.firstOrNull { it.title == note.title }
+      if (note.status == "running" && native?.status == "running") {
+        note.copy(loaded = native.loaded, total = native.total)
+      } else note
+    }
     val active = all.filter { it.status == "running" }
     val done = all.filter { it.status == "done" }
-    val paused = all.filter { it.status == "paused" }
-    val failed = all.filter { it.status == "error" || it.status == "cancelled" }
+    val cancelled = all.filter { it.status == "cancelled" }
+    val failed = all.filter { it.status == "error" }
     val waiting = all.filter { it.status == "queued" || it.status == "waiting-network" }
+    val paused = all.filter { it.status == "paused" }
     val remaining = active.size + waiting.size + paused.size
+    val displayTotal = queueTotal ?: all.size
+    val displayDone = queueCompleted ?: done.size
+    val displayRemaining = queueRemaining ?: remaining
+
+    var computedProgress = 0
+    if (all.isNotEmpty()) {
+      var units = done.size.toDouble()
+      for (note in all) {
+        if ((note.status == "running" || note.status == "paused") && note.total > 0L) {
+          units += (note.loaded.toDouble() / note.total.toDouble()).coerceIn(0.0, 1.0)
+        }
+      }
+      computedProgress = ((units / all.size.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+      if (done.size < all.size && computedProgress >= 100) computedProgress = 99
+    }
+    val pct = (queueProgress ?: computedProgress).coerceIn(0, 100)
+    val terminalKind: String? = when {
+      all.isEmpty() -> null
+      remaining > 0 -> null
+      cancelled.isNotEmpty() -> "cancelled"
+      failed.isNotEmpty() -> "failed"
+      done.isNotEmpty() && done.size == all.size -> "done"
+      else -> null
+    }
+    val signature = buildString {
+      append(terminalKind ?: "active")
+      append('|')
+      for (note in all) {
+        append(note.title).append(':')
+        append(note.status).append(':')
+        append(note.loaded).append('/').append(note.total).append(':')
+        append(note.error.orEmpty()).append(';')
+      }
+    }
+
     val builder = NotificationCompat.Builder(ctx, CHANNEL_DOWNLOADS)
-      .setSmallIcon(android.R.drawable.stat_sys_download)
       .setContentIntent(contentIntent(ctx))
       .setOnlyAlertOnce(true)
       .setShowWhen(false)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setCategory(NotificationCompat.CATEGORY_PROGRESS)
 
     if (active.isNotEmpty()) {
-      val total = if (active.any { it.total <= 0L }) 0L else active.sumOf { it.total }
-      val loaded = active.sumOf { it.loaded }
-      val pct = if (total > 0) ((loaded * 100) / total).toInt().coerceIn(0, 100) else 0
-      val what = if (active.size == 1) active[0].title else "${active.size} songs"
+      val what = if (active.size == 1) active[0].title else "${active[0].title} +${active.size - 1} more"
       builder
+        .setSmallIcon(android.R.drawable.stat_sys_download)
         .setContentTitle("Downloading $what")
-        .setContentText((if (total > 0) "$pct%" else "Preparing audio") + " · " + done.size + "/" + all.size + " complete · " + remaining + " remaining")
-        .addAction(android.R.drawable.ic_media_pause, "Pause all", actionIntent(ctx, "pause", 2))
+        .setContentText("$pct% · $displayDone/$displayTotal complete · $displayRemaining remaining")
+        .setProgress(100, pct, false)
         .setOngoing(true)
-        .setProgress(100, pct, total <= 0)
+        .setAutoCancel(false)
+        .addAction(
+          android.R.drawable.ic_media_pause,
+          "Pause all",
+          actionIntent(ctx, "pause", 2),
+        )
     } else if (waiting.isNotEmpty() || paused.isNotEmpty()) {
       val network = waiting.any { it.status == "waiting-network" }
-      builder.setContentTitle(if (network) "Waiting for eligible network" else if (waiting.isNotEmpty()) "Waiting in queue" else "Downloads paused")
-        .setContentText("${done.size}/${all.size} complete · $remaining remaining")
-        .setProgress(0, 0, false).setOngoing(false)
-      if (paused.isNotEmpty()) builder.addAction(android.R.drawable.ic_media_play, "Resume all", actionIntent(ctx, "resume", 3))
-      if (waiting.isNotEmpty()) builder.addAction(android.R.drawable.ic_media_pause, "Pause all", actionIntent(ctx, "pause", 2))
-    } else if (failed.isNotEmpty()) {
+      val title = when {
+        paused.isNotEmpty() -> "Downloads paused"
+        network -> "Waiting for eligible network"
+        else -> "Waiting in queue"
+      }
+      builder
+        .setSmallIcon(iconRes(ctx, "ic_download_paused", android.R.drawable.ic_media_pause))
+        .setContentTitle(title)
+        .setContentText("$pct% · $displayDone/$displayTotal complete · $displayRemaining remaining")
+        .setProgress(100, pct, false)
+        .setOngoing(false)
+        .setAutoCancel(false)
+      if (paused.isNotEmpty()) {
+        builder.addAction(
+          android.R.drawable.ic_media_play,
+          "Resume all",
+          actionIntent(ctx, "resume", 3),
+        )
+      }
+      builder.addAction(
+        iconRes(ctx, "ic_download_cancelled", android.R.drawable.ic_menu_close_clear_cancel),
+        "Cancel all",
+        actionIntent(ctx, "cancel", 4),
+      )
+    } else if (terminalKind == "cancelled") {
+      val summary = if (failed.isNotEmpty()) {
+        "${done.size} completed · ${cancelled.size} cancelled · ${failed.size} failed"
+      } else {
+        "${done.size} completed · ${cancelled.size} cancelled"
+      }
+      builder
+        .setSmallIcon(iconRes(ctx, "ic_download_cancelled", android.R.drawable.stat_notify_error))
+        .setContentTitle("Downloads cancelled")
+        .setContentText(summary)
+        .setOngoing(false)
+        .setAutoCancel(true)
+        .setDeleteIntent(deleteIntent(ctx, signature))
+        .addAction(
+          iconRes(ctx, "ic_download_retry", android.R.drawable.ic_menu_rotate),
+          "Retry",
+          actionIntent(ctx, "retry", 5),
+        )
+    } else if (terminalKind == "failed") {
       val first = failed.first()
       builder
-        .setSmallIcon(if (first.status == "cancelled") android.R.drawable.stat_sys_download else android.R.drawable.stat_notify_error)
-        .setContentTitle(if (first.status == "cancelled") "Download cancelled" else "Download failed")
-        .setContentText(first.error?.takeIf { it.isNotBlank() } ?: first.title)
-        .setProgress(0, 0, false).setOngoing(false)
-    } else if (done.isNotEmpty()) {
+        .setSmallIcon(android.R.drawable.stat_notify_error)
+        .setContentTitle(if (failed.size == 1) "Download failed" else "${failed.size} downloads failed")
+        .setContentText(first.error?.takeIf { it.isNotBlank() } ?: "$displayDone completed · ${failed.size} failed")
+        .setOngoing(false)
+        .setAutoCancel(true)
+        .setDeleteIntent(deleteIntent(ctx, signature))
+    } else if (terminalKind == "done") {
       builder
-        .setSmallIcon(android.R.drawable.stat_sys_download_done)
-        .setContentTitle(if (queue == null) { if (done.size == 1) "Audio received" else "${done.size} audio files received" } else { if (done.size == 1) "Download complete" else "${done.size} downloads complete" })
-        .setContentText(if (queue == null) "Open Shubhu to check offline and public storage" else if (done.size == 1) done[0].title else "Saved in your library")
-        .setProgress(0, 0, false).setOngoing(false)
+        .setSmallIcon(iconRes(ctx, "ic_download_done", android.R.drawable.stat_sys_download_done))
+        .setContentTitle(if (done.size == 1) "1 download complete" else "${done.size} downloads complete")
+        .setContentText(if (done.size == 1) done[0].title else "Saved to your library")
+        .setOngoing(false)
+        .setAutoCancel(true)
+        .setDeleteIntent(deleteIntent(ctx, signature))
     } else {
       builder
+        .setSmallIcon(iconRes(ctx, "ic_download_paused", android.R.drawable.stat_sys_download))
         .setContentTitle("Shubhu downloads")
         .setContentText("Preparing…")
-        .setOngoing(true)
-        .setProgress(100, 0, true)
+        .setOngoing(false)
+        .setAutoCancel(false)
     }
-    return builder.build()
+
+    return BuiltDownloadNotification(
+      notification = builder.build(),
+      signature = signature,
+      terminal = terminalKind != null,
+      hasRunning = active.isNotEmpty(),
+    )
+  }
+
+  private fun post(ctx: Context) {
+    try {
+      val state = compute(ctx)
+      val prefs = ctx.applicationContext.getSharedPreferences(DOWNLOAD_NOTIF_PREFS, Context.MODE_PRIVATE)
+      val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      if (state.terminal) {
+        if (prefs.contains(KEY_DISMISSED_TERMINAL)) {
+          // The user dismissed a terminal notification. Never auto-recreate
+          // terminal states; new non-terminal download work clears this flag.
+          nm.cancel(NOTIF_DOWNLOADS)
+          prefs.edit().remove(KEY_LAST_POSTED).apply()
+          stopService(ctx)
+          return
+        }
+      } else {
+        prefs.edit().remove(KEY_DISMISSED_TERMINAL).apply()
+      }
+      val last = prefs.getString(KEY_LAST_POSTED, null)
+      if (last != state.signature || state.hasRunning) {
+        nm.notify(NOTIF_DOWNLOADS, state.notification)
+      }
+      prefs.edit().putString(KEY_LAST_POSTED, state.signature).apply()
+      if (!state.hasRunning) stopService(ctx)
+    } catch (t: Throwable) {
+      Log.w(NATIVE_TAG, "download notification failed", t)
+    }
   }
 
   fun startService(ctx: Context) {
@@ -1451,21 +1714,7 @@ object DownloadNotifier {
     error: String?,
   ) {
     notes[key] = DownloadNote(title, loaded, total, status, error)
-    refresh(ctx)
-  }
-
-  private fun refresh(ctx: Context) {
-    try {
-      val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-      nm.notify(NOTIF_DOWNLOADS, build(ctx))
-    } catch (t: Throwable) {
-      Log.w(NATIVE_TAG, "download notification failed", t)
-    }
-    if (notes.values.none { it.status == "running" }) {
-      runCatching {
-        ctx.applicationContext.stopService(Intent(ctx.applicationContext, ShubhuDownloadService::class.java))
-      }
-    }
+    post(ctx)
   }
 }
 
@@ -1480,6 +1729,10 @@ class ShubhuDownloadService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (!DownloadNotifier.hasActiveWork(this)) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
     runCatching {
       startForeground(NOTIF_DOWNLOADS, DownloadNotifier.build(this))
     }
@@ -1489,8 +1742,8 @@ class ShubhuDownloadService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onDestroy() {
-    // Keep the final "Download complete" notification visible after the
-    // foreground service stops.
+    // Detach so terminal notifications stay swipe-dismissible and are never
+    // promoted back to an ongoing foreground notification.
     runCatching { stopForeground(Service.STOP_FOREGROUND_DETACH) }
     super.onDestroy()
   }
@@ -1929,6 +2182,111 @@ class ShubhuNativeBridge(private val activity: MainActivity) {
     } else fail("Unsupported download URI")
   } catch (t: Throwable) { fail(t.message ?: "Could not delete download") }
 
+  // ── Managed lyrics sidecars (.lyrics.json) beside published audio ──────────
+
+  @JavascriptInterface
+  fun writeManagedLyricsSidecar(audioUri: String?, audioPath: String?, json: String?): String = try {
+    ShubhuPublicDownloads.writeLyricsSidecar(appContext, audioUri.orEmpty(), audioPath, json.orEmpty())
+      .toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not write the lyrics file")
+  }
+
+  @JavascriptInterface
+  fun readManagedLyricsSidecar(audioUri: String?, audioPath: String?): String = try {
+    ShubhuPublicDownloads.readLyricsSidecar(appContext, audioUri.orEmpty(), audioPath).toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not read the lyrics file")
+  }
+
+  @JavascriptInterface
+  fun deleteManagedLyricsSidecar(audioUri: String?, audioPath: String?): String = try {
+    ShubhuPublicDownloads.deleteLyricsSidecar(appContext, audioUri.orEmpty(), audioPath).toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not delete the lyrics file")
+  }
+
+  @JavascriptInterface
+  fun startVoiceInput(languageTag: String?): String = try {
+    activity.startVoiceInput(languageTag)
+    JSONObject().put("ok", true).toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Voice input unavailable")
+  }
+
+  // ── Secure storage for the user's own Gemini API key ──────────────────────
+  // Android Keystore-backed AES-GCM; the encrypted value lives in app-private
+  // SharedPreferences. The key is never readable outside this app.
+
+  private val securePrefs by lazy { appContext.getSharedPreferences("shubhu_secure_secrets", Context.MODE_PRIVATE) }
+
+  private fun secretCipher(): javax.crypto.Cipher {
+    val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
+    keyStore.load(null)
+    val alias = "shubhu_secret_key_v1"
+    if (!keyStore.containsAlias(alias)) {
+      val generator = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore")
+      generator.init(
+        android.security.keystore.KeyGenParameterSpec.Builder(alias, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+          .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+          .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+          .build(),
+      )
+      generator.generateKey()
+    }
+    val key = keyStore.getKey(alias, null) as javax.crypto.SecretKey
+    return javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply { init(javax.crypto.Cipher.ENCRYPT_MODE, key) }
+  }
+
+  @JavascriptInterface
+  fun secureSetSecret(name: String?, value: String?): String = try {
+    val keyName = name?.trim().orEmpty()
+    val secret = value.orEmpty()
+    if (keyName.isEmpty() || secret.isEmpty()) return fail("Invalid secret")
+    val cipher = secretCipher()
+    val encrypted = cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
+    val payload = JSONObject()
+      .put("iv", android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
+      .put("data", android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP))
+      .toString()
+    val ok = securePrefs.edit().putString("v1_$keyName", payload).commit()
+    if (!ok) fail("Secure storage could not save the key") else JSONObject().put("ok", true).toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Secure storage is unavailable")
+  }
+
+  @JavascriptInterface
+  fun secureGetSecret(name: String?): String = try {
+    val keyName = name?.trim().orEmpty()
+    if (keyName.isEmpty()) return fail("Invalid secret")
+    val raw = securePrefs.getString("v1_$keyName", null)
+    if (raw.isNullOrBlank()) return JSONObject().put("ok", true).toString()
+    val payload = JSONObject(raw)
+    val iv = android.util.Base64.decode(payload.optString("iv"), android.util.Base64.NO_WRAP)
+    val data = android.util.Base64.decode(payload.optString("data"), android.util.Base64.NO_WRAP)
+    val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
+    keyStore.load(null)
+    val key = keyStore.getKey("shubhu_secret_key_v1", null) as? javax.crypto.SecretKey
+      ?: return fail("Secure storage is unavailable")
+    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+      init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+    }
+    val value = String(cipher.doFinal(data), Charsets.UTF_8)
+    JSONObject().put("ok", true).put("value", value).toString()
+  } catch (t: Throwable) {
+    fail(t.message ?: "Secure storage is unavailable")
+  }
+
+  @JavascriptInterface
+  fun secureDeleteSecret(name: String?): String = try {
+    val keyName = name?.trim().orEmpty()
+    if (keyName.isEmpty()) return fail("Invalid secret")
+    val ok = securePrefs.edit().remove("v1_$keyName").commit()
+    if (ok) JSONObject().put("ok", true).toString() else fail("Could not remove the key")
+  } catch (t: Throwable) {
+    fail(t.message ?: "Could not remove the key")
+  }
+
   @JavascriptInterface
   fun getDownloadPermissionStatus(): String = try {
     ShubhuDownloadAccess.statusFromBridge(activity)
@@ -2272,12 +2630,20 @@ class ShubhuNativeBridge(private val activity: MainActivity) {
         downloadTitles[id] ?: "Song",
         tempFile,
         state.mimeType,
-        destination,
+        destination ?: downloadCollections.remove(id),
       )
       Log.i(NATIVE_TAG, "finishDownload id=$id public=${publicResult.optBoolean("ok")} path=${publicResult.optString("publicPath")} error=${publicResult.optString("error")}")
     }
-    runCatching { tempFile?.delete() }
-    runCatching { downloadPartialMetadata(id).delete() }
+    if (wasDone) {
+      runCatching { tempFile?.delete() }
+      runCatching { downloadPartialMetadata(id).delete() }
+      runCatching { tempFile?.let { File(it.parentFile, it.nameWithoutExtension + ".meta").delete() } }
+    } else if (tempFile != null && tempFile.exists() && tempFile.length() < 1024L) {
+      runCatching { tempFile.delete() }
+      runCatching { File(tempFile.parentFile, tempFile.nameWithoutExtension + ".meta").delete() }
+    }
+    // Cancelled/errored partial data with useful bytes is kept so a later
+    // retry can reuse it; the 12-hour cleanup removes abandoned files.
     return JSONObject()
       .put("ok", true)
       .apply { if (publicResult != null) put("public", publicResult) }
@@ -2287,8 +2653,9 @@ class ShubhuNativeBridge(private val activity: MainActivity) {
   @JavascriptInterface
   fun cancelDownload(jobId: String?): String {
     val id = safeJobId(jobId)
-    downloadDestinations.remove(id)
     val state = downloads[id]
+    if (state?.status == "done") return JSONObject().put("ok", true).toString()
+    downloadDestinations.remove(id)
     runCatching { downloadPartialMetadata(id).delete() }
     if (state == null) return JSONObject().put("ok", true).toString()
     state.paused = false
@@ -2369,17 +2736,27 @@ class ShubhuNativeBridge(private val activity: MainActivity) {
       runCatching {
         val cutoff = System.currentTimeMillis() - 12 * 60 * 60 * 1000L
         dir.listFiles()?.forEach { f ->
-          if (f.isFile && f.lastModified() < cutoff && f.name != "$safeId.bin") f.delete()
+          if (f.isFile && f.lastModified() < cutoff && f.name != "$safeId.bin" && f.name != "$safeId.meta") f.delete()
         }
       }
       val file = File(dir, "$safeId.bin")
+      val metaFile = File(dir, "$safeId.meta")
+      val previousMeta = runCatching { if (metaFile.isFile) metaFile.readText() else null }.getOrNull()
+      val storedItag = previousMeta?.split('|')?.getOrNull(2)
+      val canResume = file.isFile && file.length() >= 1024L && storedItag == pick.itag
+      if (!canResume) runCatching { file.delete() }
+      runCatching {
+        metaFile.parentFile?.mkdirs()
+        metaFile.writeText("$videoId|$quality|${pick.itag}|${pick.mimeType}")
+      }
       state.file = file
 
       // Fetch in the same 512 KB range pieces the player uses; the headers are
       // the ones of the client that minted the URL. A refused piece triggers a
       // fresh resolve and the download continues at the same byte offset.
-      var offset = 0L
+      var offset = if (canResume) file.length() else 0L
       var total = -1L
+      if (offset > 0L) state.loaded = offset
       val saved = runCatching { JSONObject(metadata.readText()) }.getOrNull()
       val validator = saved?.optString("etag").orEmpty()
       if (saved != null && saved.optString("video") == videoId && saved.optString("quality") == quality &&

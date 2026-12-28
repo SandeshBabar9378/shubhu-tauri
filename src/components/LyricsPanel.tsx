@@ -7,6 +7,7 @@ import { usePlaybackTime } from "@/context/playbackClock";
 import { useDataMode } from "@/hooks/useDataMode";
 import { fetchSyncedLyrics, LyricLine } from "@/lib/lyrics";
 import { classifyScript, extractBrackets } from "@/lib/script";
+import { geminiFetch } from "@/lib/gemini/geminiClient";
 
 interface LyricsPanelProps {
   onClose?: () => void;
@@ -94,7 +95,7 @@ export function LyricsPanel({ onClose, variant }: LyricsPanelProps) {
           if (uniqueInnerTexts.length === 0) return;
 
           try {
-            const translitRes = await fetch("/api/transliterate", {
+            const translitRes = await geminiFetch("/api/transliterate", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ lines: uniqueInnerTexts }),

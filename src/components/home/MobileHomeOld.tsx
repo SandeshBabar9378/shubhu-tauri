@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { useAppShell } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { AssistantSheet } from "@/components/assistant/AssistantSheet";
 import type { Track } from "@/lib/types";
 import { CURATED_TRACKS } from "@/lib/musicProvider";
 import { applyStableArtworkFallback, getStableTrackArtworkUrl, getTrackArtworkUrl } from "@/lib/artwork";
@@ -273,6 +274,7 @@ export function MobileHomeOld() {
   const { setCurrentView } = useAppShell();
   const { user, isPlaying, playTrack, playShuffledQueue } = usePlayer();
   const { mode } = useDataMode();
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
 
   const [recents, setRecents] = useState<Track[]>([]);
@@ -406,7 +408,14 @@ export function MobileHomeOld() {
 
         {/* Header rides on top of the sky, inside the strip. */}
         <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between px-4 pt-4">
-          <EqualizerLogo playing={isPlaying} animated={mode !== "low" || isPlaying} />
+          <button
+            type="button"
+            onClick={() => setAssistantOpen(true)}
+            className="flex cursor-pointer items-center"
+            aria-label="Open Shubhu AI Assistant"
+          >
+            <EqualizerLogo playing={isPlaying} animated={mode !== "low" || isPlaying} />
+          </button>
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -527,6 +536,7 @@ export function MobileHomeOld() {
 
       {/* Popular Artists */}
       <PopularArtists history={history} recents={recents} mostPlayed={effectiveMostPlayed} />
+      <AssistantSheet open={assistantOpen} onClose={() => setAssistantOpen(false)} />
     </div>
   );
 }

@@ -25,7 +25,7 @@ export function DownloadControlIcon({ status, progress, complete, failed }: {
   status?: DownloadStatus; progress?: number; complete?: boolean; failed?: boolean;
 }) {
   if (status === "publishing") return <LoaderCircle size={18} className="animate-spin" />;
-  if (status === "queued") return <Clock size={17} />;
+  if (status === "queued" || status === "waiting-network") return <Clock size={17} />;
   if (status === "downloading" || status === "paused") {
     return <span className="relative inline-grid h-6 w-6 shrink-0 place-items-center" aria-hidden="true">
       {progress === undefined ? <LoaderCircle size={22} className={status === "downloading" ? "animate-spin" : "opacity-40"} /> :

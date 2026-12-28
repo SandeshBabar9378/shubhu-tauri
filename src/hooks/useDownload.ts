@@ -27,8 +27,7 @@ export function useDownload(track: Track | null, group?: DownloadGroupInfo, mani
 
   const id = track?.id;
   const durableRecord = id ? downloadRecords.find(item => item.id === id) : undefined;
-  const audioAvailable = Boolean(id && (offlineIds.has(id) || durableRecord && durableRecord.playable !== false));
-  const groupStored = group && id ? downloadCollections.some(c=>c.id===group.id && c.trackIds.includes(id) && !c.excludedTrackIds?.includes(id)) : true;
+  const audioAvailable = Boolean(id && (offlineIds.has(id) || durableRecord && durableRecord.playable !== false));  const groupStored = group && id ? downloadCollections.some(c=>c.id===group.id && c.trackIds.includes(id) && !c.excludedTrackIds?.includes(id)) : true;
   const inList = id ? downloads.some((item) => item.id === id) : false;
   const bridge = typeof window === "undefined" ? undefined :
     (window as Window & { ShubhuNative?: { beginCollectionPublish?: unknown } }).ShubhuNative;
@@ -101,7 +100,7 @@ export function useDownload(track: Track | null, group?: DownloadGroupInfo, mani
       return result.error || "Download failed";
     }
     return "Download started";
-  }, [busy, group, id, offline, publicIncomplete, removeDownload, removeTrackFromDownloadCollection, downloadTrack, retryDownload, status, track]);
+  }, [busy, group, id, offline, publicIncomplete, removeDownload, removeTrackFromDownloadCollection, downloadTrack, retryDownload, status, track, manifest, groupStored]);
 
   const cancel = useCallback(() => {
     return id ? cancelDownload(id) : false;

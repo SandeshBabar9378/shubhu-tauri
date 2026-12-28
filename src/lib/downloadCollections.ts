@@ -343,6 +343,9 @@ class DownloadCollectionStore {
       trackToMeta(track, typeof group.index === "number" ? group.index + index : index),
     );
     const existing = this.collections.get(group.id);
+    if (existing && metas.length < existing.trackMetas.length && (group.total && group.total > metas.length || typeof navigator !== "undefined" && navigator.onLine === false)) {
+      metas = existing.trackMetas.map(meta => metas.find(m => m.id === meta.id) ?? meta);
+    }
     if (partial && existing?.sourceManifest && tracks.every(track => existing.trackIds.includes(track.id)) && (!restoreExcluded || !tracks.some(track => existing.excludedTrackIds?.includes(track.id)))) {
       if (existing.artworkUrl && !existing.artworkBlob) void this.cacheArtwork(group.id, existing.artworkUrl);
       return;

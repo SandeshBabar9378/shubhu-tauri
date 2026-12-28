@@ -101,6 +101,21 @@ jobs:
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           npm run tauri -- android init --ci --skip-targets-install
 
+      - name: Install corrected Android launcher and notification assets
+        run: |
+          RES=src-tauri/gen/android/app/src/main/res
+          mkdir -p "$RES"
+          # tauri android init writes its own launcher icons. Overlay the
+          # authentic Shubhu S logo (adaptive, legacy, round, densities) and
+          # the monochrome notification icons after init so the build never
+          # overwrites them.
+          cp -R src-tauri/icons/android/. "$RES/"
+          test -f "$RES/mipmap-anydpi-v26/ic_launcher.xml"
+          test -f "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
+          test -f "$RES/mipmap-xxxhdpi/ic_launcher_foreground.png"
+          test -f "$RES/drawable/ic_download_paused.xml"
+          echo "Installed Shubhu launcher + notification assets into $RES"
+
       - name: Patch Android native sources (system bar insets + public storage)
         run: |
           python3 - <<'PY'
@@ -186,6 +201,14 @@ jobs:
                       1,
                   )
           identifier = json.loads(Path("src-tauri/tauri.conf.json").read_text())["identifier"]
+          # Keep the legacy round launcher icon wired to our round mipmap.
+          if "android:roundIcon" not in text:
+              text = re.sub(
+                  r"(<application\b[^>]*?)(\s*>)",
+                  r'\1\n        android:roundIcon="@mipmap/ic_launcher_round"\2',
+                  text,
+                  count=1,
+              )
           services = f"""        <service
                       android:name="{identifier}.ShubhuPlaybackService"
                       android:enabled="true"
@@ -200,6 +223,10 @@ jobs:
                       android:enabled="true"
                       android:exported="false"
                       android:foregroundServiceType="dataSync" />
+                  <receiver
+                      android:name="{identifier}.DownloadNotificationDismissReceiver"
+                      android:enabled="true"
+                      android:exported="false" />
           """
           if "ShubhuPlaybackService" not in text:
               text = text.replace("</application>", services + "    </application>", 1)
@@ -387,6 +414,7 @@ jobs:
             manifest="$("$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml)"
             grep -Fq "com.shubhu.music.ShubhuPlaybackService" <<< "$manifest"
             grep -Fq "com.shubhu.music.ShubhuDownloadService" <<< "$manifest"
+            grep -Fq "com.shubhu.music.DownloadNotificationDismissReceiver" <<< "$manifest"
             echo "Verified Shubhu production package, label, services and signature for $(basename "$apk")"
             echo "Release certificate SHA-256: $apk_sha"
           done

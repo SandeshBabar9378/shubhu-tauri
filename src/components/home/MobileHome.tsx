@@ -20,6 +20,7 @@ import { useRouter } from "@/lib/appRouter";
 import { Play, Search, Settings, Star } from "lucide-react";
 import { useAppShell } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { AssistantSheet } from "@/components/assistant/AssistantSheet";
 import type { Track } from "@/lib/types";
 import { CURATED_TRACKS } from "@/lib/musicProvider";
 import {
@@ -482,6 +483,7 @@ export function MobileHome() {
   const { user, isPlaying, playTrack, playShuffledQueue } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const { mode: homeMode } = useHomeMode();
   const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
 
@@ -682,9 +684,14 @@ export function MobileHome() {
       <div className="relative">
         {/* ── Quiet header ─────────────────────────────────────────────── */}
         <header className="flex items-center justify-between px-5 pt-[max(16px,env(safe-area-inset-top))]">
-          <span className="flex h-9 items-center" aria-label="Shubhu">
+          <button
+            type="button"
+            onClick={() => setAssistantOpen(true)}
+            className="flex h-9 cursor-pointer items-center"
+            aria-label="Open Shubhu AI Assistant"
+          >
             <EqualizerLogo playing={isPlaying} animated={mode !== "low" || isPlaying} />
-          </span>
+          </button>
           <div className="-mr-2 flex items-center">
             <button
               type="button"
@@ -836,6 +843,7 @@ export function MobileHome() {
           <ReplaySection />
         </div>
       </div>
+      <AssistantSheet open={assistantOpen} onClose={() => setAssistantOpen(false)} />
     </div>
   );
 }

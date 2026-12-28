@@ -403,6 +403,8 @@ interface PlayerContextType {
   downloadTrack: (track: Track, group?: DownloadGroupInfo, manifest?: Track[]) => Promise<AuthResult>;
   downloadTracks: (tracks: Track[], group?: DownloadGroupInfo) => Promise<EnqueueResult>;
   retryDownload: (id: string) => boolean;
+  /** Retries a set of eligible ids after one permission check (Retry All / notification). */
+  retryDownloads: (ids: string[]) => number;
   cancelDownload: (id: string) => boolean;
   deleteCollectionDownloads: (groupId: string) => Promise<void>;
   clearFinishedDownloads: () => void;
@@ -4101,6 +4103,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     void ensureDownloadPermission().then(permission => { if (permission.ok) downloadManager.retry(id); });
     return true;
   };
+  const retryDownloads = (ids: string[]) => {
+    const eligible = ids.filter(id => downloadManager.canRetry(id));
+    if (!eligible.length) return 0;
+    void ensureDownloadPermission().then(permission => { if (permission.ok) for (const id of eligible) downloadManager.retry(id); });
+    return eligible.length;
+  };
   const cancelDownload = (id: string) => downloadManager.cancel(id);
   const clearFinishedDownloads = () => downloadManager.clearFinished();
   const clearPlaybackError = () => setPlaybackError(null);
@@ -4423,7 +4431,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         downloadBatches, downloadOnline, playbackError, clearPlaybackError,
         downloadTestPlaylist: DOWNLOAD_TEST_PLAYLIST,
         downloadTestPlaylistVisible, hideDownloadTestPlaylist,
-        downloadTrack, downloadTracks, retryDownload, cancelDownload,
+        downloadTrack, downloadTracks, retryDownload, retryDownloads, cancelDownload,
         clearFinishedDownloads, removeTrackFromDownloadCollection,
         deleteDownloadedAudio, deleteCollectionDownloads, removeDownload,
         radioStation, radioStatus, radioError,

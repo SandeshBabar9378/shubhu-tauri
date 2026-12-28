@@ -1,31 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  callGemini,
+  geminiErrorResponse,
+  parseJsonArrayText,
+} from "@/lib/gemini/geminiServer";
 
 interface TransliterateRequestBody {
   lines?: string[];
 }
 
-interface GeminiGenerateContentResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        text?: string;
-      }>;
-    };
-  }>;
-  error?: {
-    code?: number;
-    message?: string;
-    status?: string;
-  };
-}
+const TRANSLITERATE_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
 
 export async function POST(req: NextRequest) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    console.log("transliteration disabled: no API key");
-    return NextResponse.json({ transliterations: {} });
-  }
-
   let body: TransliterateRequestBody;
   try {
     body = (await req.json()) as TransliterateRequestBody;
@@ -46,14 +32,11 @@ For each line:
 - Return ONLY a JSON array of strings matching the length of the input.`;
 
   try {
-    const model = "gemini-3.5-flash";
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const result = await callGemini({
+      req,
+      models: TRANSLITERATE_MODELS,
+      timeoutMs: 20_000,
+      body: {
         contents: [
           {
             parts: [{ text: `${prompt}\n${JSON.stringify(lines)}` }],
@@ -63,48 +46,32 @@ For each line:
           temperature: 0.1,
           responseMimeType: "application/json",
         },
-      }),
+      },
     });
 
-    console.log(`[transliterate] Gemini HTTP status: ${res.status}`);
+    console.log(`[transliterate] Gemini HTTP status: ${result.status}`);
 
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error(`[transliterate] Gemini error status ${res.status}: ${errText}`);
-      return NextResponse.json({ transliterations: {} });
-    }
+    if (!result.ok) return geminiErrorResponse(result);
 
-    const data = (await res.json()) as GeminiGenerateContentResponse;
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-
-    if (!rawText) {
-      console.log("empty response from Gemini");
-      return NextResponse.json({ transliterations: {} });
-    }
-
-    let parsed: string[] = [];
-    try {
-      parsed = JSON.parse(rawText) as string[];
-    } catch {
+    const parsed = parseJsonArrayText(result.text);
+    if (!Array.isArray(parsed)) {
       console.error("[transliterate] Failed to parse JSON response from Gemini");
       return NextResponse.json({ transliterations: {} });
     }
 
     const transliterations: Record<string, string> = {};
-    if (Array.isArray(parsed)) {
-      lines.forEach((line, idx) => {
-        const devanagari = parsed[idx]?.trim();
-        if (devanagari) {
-          // If the model returned the exact same text as the input for a roman line,
-          // treat it as a failure, do not cache/return it, and log the failure.
-          if (devanagari.toLowerCase() === line.toLowerCase()) {
-            console.log(`transliteration returned original text for line ${idx}`);
-          } else {
-            transliterations[line] = devanagari;
-          }
+    lines.forEach((line, idx) => {
+      const value = typeof parsed[idx] === "string" ? parsed[idx].trim() : "";
+      if (value) {
+        // If the model returned the exact same text as the input for a roman line,
+        // treat it as a failure, do not cache/return it, and log the failure.
+        if (value.toLowerCase() === line.toLowerCase()) {
+          console.log(`transliteration returned original text for line ${idx}`);
+        } else {
+          transliterations[line] = value;
         }
-      });
-    }
+      }
+    });
 
     return NextResponse.json({ transliterations });
   } catch (err: unknown) {

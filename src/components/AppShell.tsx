@@ -398,7 +398,7 @@ export function AppShell({
           {currentView === "home" && !settingsChromeOnly && (
             <div className="sm:hidden absolute inset-0 z-0 bg-[var(--background)] pointer-events-none" aria-hidden="true" />
           )}
-          {!settingsChromeOnly && (
+          {!settingsChromeOnly && currentView !== "downloads" && (
             <Navbar
               searchQuery={searchQuery}
               onSearchChange={handleSearchChange}

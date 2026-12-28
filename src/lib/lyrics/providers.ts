@@ -88,6 +88,11 @@ export const DEFAULT_PROVIDER_ORDER: LyricsProviderId[] = [
   "better-lyrics-kugou",
 ];
 
+/** Word/syllable-capable providers in priority order, used for upgrades. */
+export const WORD_PROVIDER_ORDER: LyricsProviderId[] = DEFAULT_PROVIDER_ORDER.filter((id) =>
+  ["better-lyrics", "unison", "binilyrics", "better-lyrics-qq"].includes(id),
+);
+
 export function isLyricsProviderId(value: unknown): value is LyricsProviderId {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(LYRICS_PROVIDERS, value);
 }
