@@ -11,11 +11,13 @@
  */
 
 import React from "react";
+import { MiniSwipeLayout } from "./MiniSwipeLayout";
 import { Pause, Play, SkipForward } from "lucide-react";
 import { applyStableArtworkFallback } from "@/lib/artwork";
 import { useOgChromeCompact } from "@/hooks/useOgScrollChrome";
 
 interface OgMiniBarProps {
+  trackKey: string;
   cover: string;
   title: string;
   artist: string;
@@ -23,9 +25,11 @@ interface OgMiniBarProps {
   onOpen: () => void;
   onToggle: () => void;
   onNext: () => void;
+  onPrevious: () => void;
 }
 
 export function OgMiniBar({
+  trackKey,
   cover,
   title,
   artist,
@@ -33,32 +37,12 @@ export function OgMiniBar({
   onOpen,
   onToggle,
   onNext,
+  onPrevious,
 }: OgMiniBarProps) {
   const compact = useOgChromeCompact();
 
   return (
-    <div className={`shubhu-og-minibar ${compact ? "is-compact" : ""}`}>
-      <button type="button" onClick={onOpen} className="shrink-0 cursor-pointer" aria-label="Open player">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          key={`og-mini-art-${cover}`}
-          src={cover}
-          alt=""
-          crossOrigin="anonymous"
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          decoding="async"
-          onError={(event) => applyStableArtworkFallback(event.currentTarget)}
-          className="shubhu-og-minibar-cover shubhu-mini-art h-11 w-11 rounded-full object-cover"
-          suppressHydrationWarning
-        />
-      </button>
-
-      <button type="button" onClick={onOpen} className="min-w-0 flex-1 cursor-pointer text-left">
-        <p key={`og-mini-title-${title}`} className="shubhu-og-minibar-title shubhu-mini-meta truncate text-[15px] font-semibold leading-tight text-white">{title}</p>
-        <p key={`og-mini-artist-${artist}`} className="shubhu-og-minibar-artist shubhu-mini-meta mt-0.5 truncate text-[12px] leading-tight text-neutral-400">{artist}</p>
-      </button>
-
+    <MiniSwipeLayout round trackKey={trackKey} onNext={onNext} onPrevious={onPrevious} cover={cover} title={title} artist={artist} onOpen={onOpen} playing={isPlaying} className={`shubhu-og-minibar ${compact ? "is-compact" : ""}`}>
       <button
         type="button"
         onClick={onToggle}
@@ -83,6 +67,6 @@ export function OgMiniBar({
       >
         <SkipForward className="h-[20px] w-[20px]" fill="currentColor" strokeWidth={1.6} />
       </button>
-    </div>
+    </MiniSwipeLayout>
   );
 }

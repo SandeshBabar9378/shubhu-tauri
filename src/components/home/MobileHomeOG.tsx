@@ -29,6 +29,7 @@ import { useRouter } from "@/lib/appRouter";
 import { MoreVertical, Settings, User } from "lucide-react";
 import { useAppShell } from "@/context/AppShellContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { AssistantSheet } from "@/components/assistant/AssistantSheet";
 import { useConnectivity } from "@/lib/connectivity";
 import type { Track } from "@/lib/types";
 import type { DataMode } from "@/lib/dataMode";
@@ -705,7 +706,6 @@ export function MobileHomeOG() {
     isPlaying,
     playTrack,
     playShuffledQueue,
-    setMobileExpanded,
   } = usePlayer();
   const { mode } = useDataMode();
   useImageQuality();
@@ -732,6 +732,7 @@ export function MobileHomeOG() {
   const { downloads, offlineIds } = usePlayer();
   const hasLocalContent = downloads?.length > 0 || offlineIds.size > 0;
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [songSheetPress, setSongSheetPress] = useState<{
     track: Track;
     anchor: LongPressAnchor;
@@ -1134,14 +1135,6 @@ export function MobileHomeOG() {
     setSpeedDialSpin((count) => count + 1);
   };
 
-  const handleTopButton = () => {
-    if (currentTrack) {
-      setMobileExpanded(true);
-      return;
-    }
-    handleShufflePlay();
-  };
-
   return (
     <div className="shubhu-og-home shubhu-mobile-home-tail relative -mx-4 -mt-4">
       {/* Top-right pill (waveform + avatar): stays fixed while the page scrolls,
@@ -1154,8 +1147,8 @@ export function MobileHomeOG() {
         <div className="shubhu-og-top-pill flex items-center gap-1 rounded-full p-1.5 pl-2.5">
           <button
             type="button"
-            onClick={handleTopButton}
-            aria-label={currentTrack ? "Open player" : "Start playing"}
+            onClick={() => setAssistantOpen(true)}
+            aria-label="Open Shubhu AI Assistant"
             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white"
           >
             <OgWaveform playing={isPlaying} />
@@ -1533,6 +1526,7 @@ export function MobileHomeOG() {
         anchor={collectionSheetPress?.anchor ?? null}
         onClose={closeCollectionSheet}
       />
+      <AssistantSheet open={assistantOpen} onClose={() => setAssistantOpen(false)} />
     </div>
   );
 }

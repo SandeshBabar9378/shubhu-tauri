@@ -5,33 +5,27 @@ import {
   isValidTranscript,
   isValidTranscriptList,
 } from "@/lib/transcript";
+import {
+  callGemini,
+  geminiErrorResponse,
+  parseJsonArrayText,
+  type GeminiCallResult,
+} from "@/lib/gemini/geminiServer";
 
 interface TranscribeRequestBody {
   songId?: string;
   lines?: string[];
 }
 
-interface GeminiGenerateContentResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        text?: string;
-      }>;
-    };
-  }>;
-  error?: {
-    code?: number;
-    message?: string;
-    status?: string;
-  };
-}
-
 // Flash-lite models answered fastest and most reliably for short phonetic
 // transcriptions. The first available model wins.
 const TRANSCRIBE_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
-const REQUEST_TIMEOUT_MS = 20_000;
 
-async function requestTranscription(lines: string[], apiKey: string): Promise<{ parsed: string[] | null; status: number }> {
+async function requestTranscription(
+  lines: string[],
+  req: NextRequest,
+  attempt = 0,
+): Promise<GeminiCallResult> {
   const prompt = `You are a phonetic lyrics transcriber.
 You are given a JSON array of song lyric lines (which may be in Gurmukhi, Devanagari, Urdu, Arabic, or Hinglish, or already in English letters).
 Task: Transcribe each line phonetically into English letters (Roman script / Latin alphabet), keeping the original Hindi, Punjabi, or Urdu words exactly as they sound.
@@ -50,55 +44,23 @@ Strict Rules:
 - Preserve the exact order and total line count. The output MUST be a JSON array of exactly ${lines.length} strings.
 - Output format: return ONLY a valid raw JSON array of strings: ["line 1", "line 2", ...]. Do not include markdown codeblocks or explanations.`;
 
-  let lastStatus = 0;
-
-  for (const model of TRANSCRIBE_MODELS) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+  return callGemini({
+    req,
+    models: TRANSCRIBE_MODELS,
+    timeoutMs: 20_000,
+    cacheTtlMs: attempt === 0 ? 30 * 60 * 1000 : 0,
+    body: {
+      contents: [
+        {
+          parts: [{ text: `${prompt}\n\nInput lines to transcribe:\n${JSON.stringify(lines)}` }],
         },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [{ text: `${prompt}\n\nInput lines to transcribe:\n${JSON.stringify(lines)}` }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
-          },
-        }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-
-      lastStatus = res.status;
-      if (!res.ok) {
-        continue;
-      }
-
-      const data = (await res.json()) as GeminiGenerateContentResponse;
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!rawText) {
-        continue;
-      }
-
-      const jsonStr = rawText.replace(/^```json\s*|```$/g, "").trim();
-      const arr: unknown = JSON.parse(jsonStr);
-      if (Array.isArray(arr) && arr.every((item) => typeof item === "string")) {
-        return { parsed: arr as string[], status: res.status };
-      }
-      return { parsed: null, status: res.status };
-    } catch {
-      // Network error or timeout: try the next available model.
-      lastStatus = 0;
-    }
-  }
-
-  return { parsed: null, status: lastStatus };
+      ],
+      generationConfig: {
+        temperature: attempt === 0 ? 0.1 : 0.25,
+        responseMimeType: "application/json",
+      },
+    },
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -115,16 +77,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ transcriptions: [] });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    console.log("transcription disabled: no API key");
-    console.log(`[transcribe] songId: ${songId}, lines: ${lines.length}, transcribed: 0, status: disabled`);
-    return NextResponse.json({
-      transcriptions: [],
-      error: "transcription disabled: no API key",
-    });
-  }
-
   try {
     // Timed blank lines are common in LRC files. Sending them to Gemini can make
     // the model collapse the array and shift every index, so transcribe only the
@@ -135,17 +87,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ transcriptions: lines.map(() => "") });
     }
 
-    let { parsed, status } = await requestTranscription(sourceLines, apiKey);
+    const first = await requestTranscription(sourceLines, req);
+    if (!first.ok) return geminiErrorResponse(first);
+    let status = first.status;
+    const parsedFirst = parseJsonArrayText(first.text);
+    let parsed = Array.isArray(parsedFirst) && parsedFirst.every((item) => typeof item === "string")
+      ? (parsedFirst as string[])
+      : null;
     let valid = isValidTranscriptList(sourceLines, parsed);
 
-    // Rule 4: if the model returned the original script (or an incomplete list),
+    // If the model returned the original script (or an incomplete list),
     // treat it as a failure and retry exactly once.
     if (!valid) {
-      const retryResult = await requestTranscription(sourceLines, apiKey);
-      status = retryResult.status;
-      if (isValidTranscriptList(sourceLines, retryResult.parsed)) {
-        parsed = retryResult.parsed;
-        valid = true;
+      const retry = await requestTranscription(sourceLines, req, 1);
+      status = retry.ok ? retry.status : 0;
+      if (retry.ok) {
+        const parsedRetry = parseJsonArrayText(retry.text);
+        if (Array.isArray(parsedRetry) && isValidTranscriptList(sourceLines, parsedRetry)) {
+          parsed = parsedRetry as string[];
+          valid = true;
+        }
       }
     }
 
@@ -172,7 +133,7 @@ export async function POST(req: NextRequest) {
       0
     );
 
-    // Rule 6: one line per request: song id, number of lines, number transcribed,
+    // One line per request: song id, number of lines, number transcribed,
     // Gemini HTTP status. Never log lyric text.
     console.log(
       `[transcribe] songId: ${songId}, lines: ${lines.length}, transcribed: ${transcribedCount}, status: ${status}${valid ? "" : " (fallback)"}`

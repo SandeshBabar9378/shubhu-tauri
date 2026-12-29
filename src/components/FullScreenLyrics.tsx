@@ -4,7 +4,7 @@ import React, { useEffect, useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import {
   X, Mic2, SkipBack, SkipForward,
-  Volume2, VolumeX, Moon, ListPlus, ListMusic, Check,
+  Volume2, VolumeX, Moon, ListPlus, ListMusic, Check, Type,
 } from "lucide-react";
 import {
   AnimatedHeart,
@@ -23,6 +23,10 @@ import {
   isValidTranscriptList,
 } from "@/lib/transcript";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";
+import { useTranscriptEnabled } from "@/lib/transcriptPreference";
+import { loadOfflineLyricsForTrack, readSidecarRoman } from "@/lib/lyrics/offlineLyricsClient";
+import { geminiFetch, GeminiKeyError } from "@/lib/gemini/geminiClient";
+import { sidecarToLyricLines } from "@/lib/lyrics/lyricsSidecar";
 
 // Loaded only when the sleep-timer panel is opened.
 const SleepTimer = dynamic(
@@ -72,7 +76,9 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
     playTrack,
     sleepEndsAt,
     sleepAtEndOfSong,
+    downloadRecords,
   } = usePlayer();
+  const { enabled: transcriptEnabled, setEnabled: setTranscriptEnabled } = useTranscriptEnabled();
   const { currentTime, duration } = usePlaybackTime();
   const { mode } = useDataMode();
   // Fullscreen artwork uses the large tier.
@@ -108,10 +114,13 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
     fetchedOnOpenRef.current = true;
 
     let cancelled = false;
+    const trackId = currentTrack.id;
     setLoading(true);
     setRomanTranscripts([]);
     setTranscriptionDisabled(false);
 
+    const record = downloadRecords.find((entry) => entry.id === trackId);
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
     const query = new URLSearchParams({
       title: currentTrack.title,
       artist: currentTrack.artist || "",
@@ -119,47 +128,69 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
       duration: String(currentTrack.duration || 0),
     });
 
-    fetch(`/api/lyrics?${query.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { syncedLyrics?: string | null; plainLyrics?: string | null; lines?: LyricLine[]; synced?: boolean; label?: string } | null) => {
-        if (!cancelled) {
-          if (!data) {
-            setLyricsData(null);
-          } else if (Array.isArray(data.lines)) {
-            setLyricsData({
-              synced: !!data.synced,
-              lines: data.lines,
-              label: data.label,
-            });
-          } else if (data.syncedLyrics) {
-            const parsed = parseLRC(data.syncedLyrics);
-            setLyricsData({
-              synced: true,
-              lines: parsed,
-              label: "Synced Lyrics",
-            });
-          } else if (data.plainLyrics) {
-            const plainLines = data.plainLyrics
-              .split("\n")
-              .map((text, i) => ({ time: i * 5, text: text.trim() }))
-              .filter((l) => l.text.length > 0);
-            setLyricsData({
-              synced: false,
-              lines: plainLines,
-              label: "Plain Lyrics",
-            });
-          } else {
-            setLyricsData(null);
-          }
+    (async () => {
+      const sidecar = await loadOfflineLyricsForTrack(trackId, record);
+      if (cancelled) return;
+      let hasOffline = false;
+      if (sidecar) {
+        const lines = sidecarToLyricLines(sidecar);
+        if (lines.length > 0) {
+          hasOffline = true;
+          setLyricsData({ synced: sidecar.syncType !== "plain", lines, label: "Offline lyrics" });
+          const roman = readSidecarRoman(sidecar);
+          if (roman) setRomanTranscripts(roman);
           setLoading(false);
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
+      }
+      if (offline) {
+        if (!hasOffline) {
           setLyricsData(null);
           setLoading(false);
         }
-      });
+        return;
+      }
+      try {
+        const res = await fetch(`/api/lyrics?${query.toString()}`);
+        const data = res.ok
+          ? ((await res.json()) as { syncedLyrics?: string | null; plainLyrics?: string | null; lines?: LyricLine[]; synced?: boolean; label?: string } | null)
+          : null;
+        if (cancelled) return;
+        if (!data) {
+          if (!hasOffline) setLyricsData(null);
+        } else if (Array.isArray(data.lines)) {
+          setLyricsData({
+            synced: !!data.synced,
+            lines: data.lines,
+            label: data.label,
+          });
+        } else if (data.syncedLyrics) {
+          const parsed = parseLRC(data.syncedLyrics);
+          setLyricsData({
+            synced: true,
+            lines: parsed,
+            label: "Synced Lyrics",
+          });
+        } else if (data.plainLyrics) {
+          const plainLines = data.plainLyrics
+            .split("\n")
+            .map((text, i) => ({ time: i * 5, text: text.trim() }))
+            .filter((l) => l.text.length > 0);
+          setLyricsData({
+            synced: false,
+            lines: plainLines,
+            label: "Plain Lyrics",
+          });
+        } else if (!hasOffline) {
+          setLyricsData(null);
+        }
+        setLoading(false);
+      } catch {
+        if (!cancelled) {
+          if (!hasOffline) setLyricsData(null);
+          setLoading(false);
+        }
+      }
+    })();
 
     return () => {
       cancelled = true;
@@ -173,8 +204,8 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
 
   // Transcribe all lyric lines to Roman script (English letters) using /api/transcribe
   useEffect(() => {
-    if (!lyricsData?.lines?.length || !currentTrack?.id) {
-      queueMicrotask(() => setRomanTranscripts([]));
+    if (!lyricsData?.lines?.length || !currentTrack?.id || !transcriptEnabled) {
+      if (!transcriptEnabled) queueMicrotask(() => setRomanTranscripts([]));
       return;
     }
     if (mode === "low" && transcriptForRef.current === lyricsData) return;
@@ -213,18 +244,30 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
       }
     });
 
-    fetch("/api/transcribe", {
+    geminiFetch("/api/transcribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ songId: currentTrack.id, lines }),
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { transcriptions?: unknown; error?: string } | null) => {
+      .then(async (res) => {
+        const body = (await res.json().catch(() => null)) as {
+          transcriptions?: unknown;
+          error?: string;
+          code?: string;
+        } | null;
+        return { ok: res.ok, body };
+      })
+      .then(({ ok, body: data }) => {
         if (cancelled) return;
 
-        if (data?.error === "transcription disabled: no API key") {
+        if (!ok || data?.error === "transcription disabled: no API key" || data?.code === "missing_shared_key") {
           // Rule 7: keep the original lines visible and surface the reason.
           setTranscriptionDisabled(true);
+          setRomanTranscripts([]);
+          setTranscribing(false);
+          return;
+        }
+        if (data?.code === "invalid_key" || data?.code === "quota_exceeded" || data?.code === "rate_limited") {
           setRomanTranscripts([]);
           setTranscribing(false);
           return;
@@ -241,24 +284,25 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
             }
           }
         } else {
-          // Last-resort local Roman fallback so the big line is never the
-          // original non-Latin script.
           setRomanTranscripts(buildFallbackTranscripts(lines));
         }
         setTranscribing(false);
       })
       .catch((err) => {
-        if (!cancelled) {
-          console.error("Transcription request failed:", err);
-          setRomanTranscripts(buildFallbackTranscripts(lines));
+        if (cancelled) return;
+        if (err instanceof GeminiKeyError) {
+          setRomanTranscripts([]);
           setTranscribing(false);
+          return;
         }
+        setRomanTranscripts(buildFallbackTranscripts(lines));
+        setTranscribing(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [lyricsData, currentTrack?.id, mode]);
+  }, [lyricsData, currentTrack?.id, mode, transcriptEnabled]);
 
   // Find active line index
   let activeIndex = -1;
@@ -309,13 +353,25 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
           </div>
         </div>
 
-        <button
-          onClick={onClose}
-          className="p-2 rounded-full bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white transition-colors cursor-pointer"
-          title="Close lyrics"
-        >
-          <X className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setTranscriptEnabled(!transcriptEnabled)}
+            aria-pressed={transcriptEnabled}
+            className={`p-2 rounded-full transition-colors cursor-pointer ${
+              transcriptEnabled ? "bg-emerald-500/15 text-emerald-300" : "bg-white/5 text-neutral-300 hover:text-white hover:bg-white/15"
+            }`}
+            title={transcriptEnabled ? "Show original lyrics" : "Show Romanized lyrics"}
+          >
+            <Type className="w-4 h-4" />
+          </button>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-full bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white transition-colors cursor-pointer"
+            title="Close lyrics"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
       </header>
 
       {/* Main split area */}
@@ -382,16 +438,15 @@ export function FullScreenLyrics({ isOpen, onClose }: { isOpen: boolean; onClose
                 const isActive = index === activeIndex;
                 const isPast = activeIndex !== -1 && index < activeIndex;
 
-                // Rule 3: an original line already in English letters is both the
-                // big line and has no second line.
+                // Transcript ON: Romanized line is primary and the original
+                // regional line sits underneath. Transcript OFF: original only.
                 const originalIsLatin = !hasNonLatinLetters(line.text);
-                // Roman transcript (English letters) is always the main line (big slot).
-                const romanLine = originalIsLatin
+                const romanLine = !transcriptEnabled || originalIsLatin
                   ? line.text
                   : romanTranscripts[index] || line.text;
-                // Regional / original line under it if different from the Roman transcript
                 const isSame = romanLine.trim().toLowerCase() === line.text.trim().toLowerCase();
-                const regionalLine = originalIsLatin || isSame ? "" : line.text;
+                const regionalLine =
+                  !transcriptEnabled || originalIsLatin || isSame ? "" : line.text;
 
                 return (
                   <div

@@ -15,7 +15,12 @@
       "identifier": "http:default",
       "allow": [
         { "url": "https://www.youtube.com/*" },
-        { "url": "https://s-rust-rho.vercel.app/api/*" }
+        { "url": "https://s-rust-rho.vercel.app/api/*" },
+        { "url": "https://i.ytimg.com/*" },
+        { "url": "https://img.youtube.com/*" },
+        { "url": "https://lh3.googleusercontent.com/*" },
+        { "url": "https://yt3.googleusercontent.com/*" },
+        { "url": "https://i.scdn.co/*" }
       ]
     }
   ]

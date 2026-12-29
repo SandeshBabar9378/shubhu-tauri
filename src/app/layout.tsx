@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Outfit, Plus_Jakarta_Sans } from "next/font/google";
+import "./fonts.css";
 import "./globals.css";
 import { PlayerProvider } from "@/context/PlayerContext";
 import { JamProvider } from "@/context/JamContext";
@@ -28,21 +28,7 @@ import {
   OG_ACCENT_STORAGE_KEY,
 } from "@/lib/ogAccent";
 
-// Shubhu's two voices: Plus Jakarta Sans carries the interface, Outfit carries
-// the display headlines (greeting, shelf titles, page titles). Both are exposed
-// as CSS variables so every component reads one type system.
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  variable: "--font-jakarta",
-  display: "swap",
-});
-
-const outfit = Outfit({
-  subsets: ["latin"],
-  variable: "--font-outfit",
-  display: "swap",
-});
-
+// Font faces are bundled locally; the original CSS variables remain unchanged.
 export const metadata: Metadata = {
   metadataBase: new URL("https://shubhu-version3.vercel.app"),
   title: "Shubhu — Music Web App for Beautiful People",
@@ -225,7 +211,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`dark h-full bg-[var(--background)] text-[var(--foreground)] antialiased ${jakarta.variable} ${outfit.variable}`}
+      className={`dark h-full bg-[var(--background)] text-[var(--foreground)] antialiased`}
     >
       <head>
         {/* YouTube thumbnails are requested as soon as the first card paints;

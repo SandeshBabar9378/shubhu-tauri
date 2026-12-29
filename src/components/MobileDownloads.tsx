@@ -8,11 +8,9 @@ import {
   Check,
   ChevronRight,
   Disc3,
-  Download,
   DownloadCloud,
   ListMusic,
   Pause,
-  PauseCircle,
   Play,
   RotateCcw,
   Trash2,
@@ -20,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { CollectionDownloadButton, DownloadIndicator } from "@/components/DownloadIndicator";
 import {
   applyStableArtworkFallback,
   getDefaultArtworkFallbackUrl,
@@ -61,6 +60,7 @@ function formatBytes(bytes: number): string {
 
 function jobLabel(status: string, loaded: number, total: number, error?: string): string {
   if (status === "queued") return "Queued";
+  if (status === "paused") return "Paused";
   if (status === "publishing") return "Preparing public copy";
   if (status === "downloading") {
     return total > 0 ? `Downloading ${Math.min(99, Math.round((loaded / total) * 100))}%` : "Downloading…";
@@ -123,7 +123,6 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
     downloadTestPlaylist,
     downloadTestPlaylistVisible,
     hideDownloadTestPlaylist,
-    downloadTracks,
     currentTrack,
     isPlaying,
     playTrack,
@@ -132,7 +131,6 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
     removeTrackFromDownloadCollection,
     deleteDownloadedAudio,
     retryDownload,
-    cancelDownload,
     clearFinishedDownloads,
   } = usePlayer();
   const [notice, setNotice] = useState<string | null>(null);
@@ -158,7 +156,7 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
         const record = downloadRecords.find((item) => item.id === meta.id);
         const track = metaToTrack(meta, downloads);
         const job = downloadJobs.find((item) => item.id === meta.id);
-        const stored = Boolean(record || offlineIds.has(meta.id));
+        const stored = offlineIds.has(meta.id);
         const pendingLabel =
           job && job.status !== "completed"
             ? jobLabel(job.status, job.loaded, job.total, job.error)
@@ -200,25 +198,6 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
   const selectedRows = selectedCollection ? buildRows(selectedCollection) : [];
   const playableTracks = selectedRows.filter((row) => row.stored).map((row) => row.track);
 
-  const handleDownloadTestPlaylist = async () => {
-    const tracks = downloadTestPlaylist.tracks ?? [];
-    const result = await downloadTracks(tracks, {
-      kind: "playlist",
-      id: `playlist:${downloadTestPlaylist.id}`,
-      title: downloadTestPlaylist.name,
-      index: 0,
-      total: tracks.length,
-      artworkUrl: downloadTestPlaylist.coverUrl || undefined,
-      description: downloadTestPlaylist.description || undefined,
-    });
-    setNotice(
-      result.added.length > 0
-        ? `Queued ${result.added.length} test song${result.added.length === 1 ? "" : "s"}.`
-        : result.duplicates.length > 0
-          ? "All test songs are already downloaded or queued."
-          : "No test songs available.",
-    );
-  };
 
   const handlePlayCollection = (collection: DownloadCollectionRecord) => {
     const tracks = buildRows(collection)
@@ -303,46 +282,16 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
             <div key={job.id} className="rounded-xl bg-black/30 p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-medium text-neutral-200">{job.title}</span>
-                <span className="shrink-0 text-[10px] text-neutral-500">
+                <span className="ml-auto shrink-0 text-[10px] text-neutral-500">
                   {jobLabel(job.status, job.loaded, job.total, job.error)}
                 </span>
+                <DownloadIndicator track={job as Track} />
               </div>
-              {(job.status === "downloading" || job.status === "queued") && (
-                <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full rounded-full bg-emerald-400 transition-all"
-                    style={{
-                      width:
-                        job.status === "downloading" && job.total > 0
-                          ? `${Math.min(99, (job.loaded / job.total) * 100)}%`
-                          : "0%",
-                    }}
-                  />
-                </div>
-              )}
               {job.error && job.status !== "completed" && (
                 <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-rose-300">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                   <span className="flex-1">{job.error}</span>
                 </p>
-              )}
-              {(job.status === "queued" || job.status === "downloading") && (
-                <button
-                  onClick={() => cancelDownload(job.id)}
-                  className="mt-2 inline-flex items-center gap-1 text-[11px] text-rose-300 cursor-pointer"
-                >
-                  <PauseCircle className="w-3.5 h-3.5" />
-                  Cancel
-                </button>
-              )}
-              {(job.status === "failed" || job.status === "cancelled") && (
-                <button
-                  onClick={() => retryDownload(job.id)}
-                  className="mt-2 inline-flex items-center gap-1 text-[11px] text-emerald-300 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Retry
-                </button>
               )}
             </div>
           ))}
@@ -555,13 +504,10 @@ export function MobileDownloads({ onBack, backLabel = "Back to library" }: { onB
                   <p className="text-sm font-semibold text-amber-100">Download Test Playlist</p>
                   <p className="text-[11px] text-amber-200/80 leading-snug mt-1">{DOWNLOAD_TEST_NOTE}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      onClick={() => void handleDownloadTestPlaylist()}
+                    <CollectionDownloadButton showLabel tracks={downloadTestPlaylist.tracks ?? []}
+                      group={{ kind: "playlist", id: `playlist:${downloadTestPlaylist.id}`, title: downloadTestPlaylist.name, artworkUrl: downloadTestPlaylist.coverUrl }}
                       className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-black cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Download Playlist
-                    </button>
+                      onNotice={setNotice} />
                     <Link
                       href="/album/download-test-samples"
                       className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/40 px-3 py-1.5 text-[11px] font-semibold text-amber-100"

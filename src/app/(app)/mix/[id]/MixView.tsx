@@ -1,4 +1,7 @@
 "use client";
+import { useOfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
+import { CollectionDownloadButton } from "@/components/DownloadIndicator";
+import { useConnectivity } from "@/lib/connectivity";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, FolderPlus, ListMusic, Play, Plus } from "lucide-react";
@@ -21,6 +24,8 @@ import { folderItemKey, type LibraryFolder } from "@/lib/libraryFolders";
 import type { OgMix } from "@/lib/ogHome";
 
 export function MixView({ id }: { id: string }) {
+  const { isOffline } = useConnectivity();
+  const collectionId = `mix:${id}`;
   const { goBack, label: backLabel } = useDetailBack();
   const {
     user,
@@ -31,13 +36,13 @@ export function MixView({ id }: { id: string }) {
     playShuffledQueue,
     isShuffle,
     refreshLibrary,
-    deletePlaylist,
+    deletePlaylist, downloadCollections, downloadRecords, downloadOnline, savedPlaylists, toggleSavedPlaylist,
   } = usePlayer();
   const { mode } = useDataMode();
-  const playOptions = mode === "low" ? { appendSimilar: false } : undefined;
+  const playOptions = isOffline || mode === "low" ? { appendSimilar: false } : undefined;
   const userId = user?.id;
-  const [mix, setMix] = useState<OgMix | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [onlineMix, setMix] = useState<OgMix | null>(null);
+  const [onlineLoading, setLoading] = useState(true);
 
   // A mix is treated like a playlist once saved: a playlist copy is created
   // in the Library, which can then be copied into any folder.
@@ -48,7 +53,14 @@ export function MixView({ id }: { id: string }) {
   const [folderSheetOpen, setFolderSheetOpen] = useState(false);
   const [folderBusy, setFolderBusy] = useState(false);
 
+  const local = useOfflineCollection(collectionId);
+  const mix = isOffline
+    ? local.collection ? ({ id, title: local.collection.name, tracks: local.availableTracks } as OgMix) : null
+    : onlineMix;
+  const loading = !isOffline && onlineLoading;
+
   useEffect(() => {
+    if (isOffline) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -89,7 +101,7 @@ export function MixView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, userId]);
+  }, [id, userId, isOffline]);
 
   useEffect(() => {
     if (!notice) return;
@@ -97,8 +109,10 @@ export function MixView({ id }: { id: string }) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const tracks: Track[] = mix?.tracks ?? [];
-  const artwork = tracks[0]?.coverUrl
+  const tracks: Track[] = isOffline ? local.availableTracks : mix?.tracks ?? [];
+  const downloadGroup = { kind: "playlist", id: collectionId, title: mix?.title ?? "Mix", artworkUrl: tracks[0]?.coverUrl } as const;
+  useCollectionManifest(downloadGroup, tracks, !isOffline && !loading && Boolean(mix?.id === id));
+  const artwork = isOffline ? local.artwork : tracks[0]?.coverUrl
     ? getArtworkUrlForRole(tracks[0].coverUrl, "large") || getDefaultArtworkFallbackUrl()
     : null;
 
@@ -115,6 +129,7 @@ export function MixView({ id }: { id: string }) {
     [mix, playlists],
   );
   const savedMixPlaylistId = savedMixPlaylist?.id ?? null;
+  const autoSavedMix = savedPlaylists.find(p => p.id === collectionId);
 
   const ensureMixPlaylist = useCallback(async (): Promise<string | null> => {
     if (savedMixPlaylistId) return savedMixPlaylistId;
@@ -137,7 +152,7 @@ export function MixView({ id }: { id: string }) {
   }, [addToPlaylist, createPlaylist, mix, refreshLibrary, savedMixPlaylistId]);
 
   const handleAddToLibrary = useCallback(async (): Promise<string> => {
-    if (savedMixPlaylistId) {
+    if (savedMixPlaylistId || autoSavedMix) {
       setNotice("Already in your library");
       return "Already in your library";
     }
@@ -146,19 +161,20 @@ export function MixView({ id }: { id: string }) {
     if (!playlistId) return "Couldn't add this mix";
     setNotice("Added to library");
     return "Added to library";
-  }, [ensureMixPlaylist, savedMixPlaylistId, tracks.length]);
+  }, [ensureMixPlaylist, savedMixPlaylistId, autoSavedMix, tracks.length]);
 
   const handleRemoveFromLibrary = useCallback(async (): Promise<string> => {
+    if (autoSavedMix) { toggleSavedPlaylist(autoSavedMix); setNotice("Removed from library"); return "Removed from library"; }
     if (!savedMixPlaylistId) return "Not in your library";
     await deletePlaylist(savedMixPlaylistId);
     await refreshLibrary();
     setNotice("Removed from library");
     return "Removed from library";
-  }, [deletePlaylist, refreshLibrary, savedMixPlaylistId]);
+  }, [deletePlaylist, refreshLibrary, savedMixPlaylistId, autoSavedMix, toggleSavedPlaylist]);
 
   const handleToggleLibrary = useCallback(async (): Promise<string> => {
-    return savedMixPlaylistId ? handleRemoveFromLibrary() : handleAddToLibrary();
-  }, [handleAddToLibrary, handleRemoveFromLibrary, savedMixPlaylistId]);
+    return savedMixPlaylistId || autoSavedMix ? handleRemoveFromLibrary() : handleAddToLibrary();
+  }, [handleAddToLibrary, handleRemoveFromLibrary, savedMixPlaylistId, autoSavedMix]);
 
   const loadFolders = useCallback(async () => {
     if (!userId) {
@@ -270,7 +286,7 @@ export function MixView({ id }: { id: string }) {
       },
     },
     {
-      label: savedMixPlaylist
+      label: savedMixPlaylist || autoSavedMix
         ? "Remove from library"
         : saving
           ? "Adding…"
@@ -284,6 +300,8 @@ export function MixView({ id }: { id: string }) {
     },
   ];
 
+
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-neutral-900 via-neutral-950 to-[var(--background)]">
       <div className="sm:hidden flex-1 min-h-0 flex flex-col">
@@ -292,7 +310,8 @@ export function MixView({ id }: { id: string }) {
           artwork={artwork}
           metaLabel="Mix"
           tracks={tracks}
-          downloadGroup={{ kind: "playlist", id: `mix:${id}`, title: mix?.title || "Mix" }}
+          offline={isOffline}
+          downloadGroup={isOffline ? undefined : { kind: "playlist", id: `mix:${id}`, title: mix?.title || "Mix" }}
           loading={loading}
           loadingText="Loading mix…"
           error={mix ? null : "This mix could not be loaded right now."}
@@ -303,7 +322,7 @@ export function MixView({ id }: { id: string }) {
           notice={notice}
           menuItems={mobileMenuItems}
           secondaryAction={{
-            active: Boolean(savedMixPlaylist),
+            active: Boolean(savedMixPlaylist || autoSavedMix),
             activeIcon: <Check aria-hidden="true" />,
             inactiveIcon: <Plus aria-hidden="true" />,
             activeLabel: "Remove from library",
@@ -397,11 +416,12 @@ export function MixView({ id }: { id: string }) {
                 >
                   <AnimatedShuffle active={isShuffle} className="w-5 h-5" />
                 </button>
+                <CollectionDownloadButton tracks={tracks} group={{ kind: "playlist", id: collectionId, title: mix.title, artworkUrl: artwork ?? undefined }} className="flex h-11 w-11 items-center justify-center rounded-full border border-white/10" />
                 <button
                   type="button"
                   onClick={() => void handleToggleLibrary()}
                   disabled={saving}
-                  aria-pressed={Boolean(savedMixPlaylist)}
+                  aria-pressed={Boolean(savedMixPlaylist || autoSavedMix)}
                   className={`flex h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-all cursor-pointer active:scale-95 disabled:opacity-60 ${
                     savedMixPlaylist
                       ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300"
@@ -434,7 +454,7 @@ export function MixView({ id }: { id: string }) {
                 </div>
               ) : (
                 tracks.map((track, index) => (
-                  <TrackRow key={track.id} track={track} index={index} queue={tracks} />
+                  <TrackRow downloadGroup={isOffline ? undefined : downloadGroup} key={track.id} track={track} index={index} queue={tracks} />
                 ))
               )}
             </div>

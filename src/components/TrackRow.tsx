@@ -2,13 +2,14 @@
 
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Play, Pause, MoreVertical, X, ListPlus, ListEnd, ListStart, Trash2, Download, DownloadCloud, Mic2 } from "lucide-react";
+import { Play, Pause, MoreVertical, X, ListPlus, ListEnd, ListStart, Trash2, Download, Mic2 } from "lucide-react";
 import { AnimatedHeart, AnimatedListPlus } from "@/components/animations/MotionIcons";
 import { useRouter } from "@/lib/appRouter";
 import { Track } from "@/lib/types";
 import { usePlayer } from "@/context/PlayerContext";
 import { getTrackArtworkFallbackUrl, getTrackArtworkUrl } from "@/lib/artwork";
-import { DownloadIndicator } from "@/components/DownloadIndicator";
+import { DownloadControlIcon, DownloadIndicator } from "@/components/DownloadIndicator";
+import type { DownloadGroupInfo } from "@/lib/downloadManager";
 import { useDownload } from "@/hooks/useDownload";
 import { useDataMode } from "@/hooks/useDataMode";
 import { useImageQuality } from "@/hooks/useImageQuality";
@@ -21,6 +22,7 @@ interface TrackRowProps {
   track: Track;
   index: number;
   queue?: Track[];
+  downloadGroup?: DownloadGroupInfo;
   onPlayOverride?: () => void;
   showSimilarBadge?: boolean;
   playlistId?: string;
@@ -69,9 +71,9 @@ function setOptionsSheetChrome(hidden: boolean) {
   }
 }
 
-function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBadge, playlistId, wrapText = false, eagerArtwork = true, variant = 0, hideIndexOnMobile = false }: TrackRowProps) {
+function TrackRowComponent({ track, index, queue, downloadGroup, onPlayOverride, showSimilarBadge, playlistId, wrapText = false, eagerArtwork = true, variant = 0, hideIndexOnMobile = false }: TrackRowProps) {
   const router = useRouter();
-  const dl = useDownload(track);
+  const dl = useDownload(track, downloadGroup);
   const { mode } = useDataMode();
   // Subscribe to the image-quality store so a settings change rebuilds this
   // row's artwork URL without a reload. `quality` is read by the artwork helper.
@@ -386,7 +388,7 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
             {formatDuration(track.duration)}
           </span>
 
-          {DOWNLOADS_ENABLED && <DownloadIndicator track={track} />}
+          {DOWNLOADS_ENABLED && <DownloadIndicator track={track} group={downloadGroup} />}
           {/* Three-dot (MoreVertical) AFTER duration: always visible on mobile, visible on hover desktop */}
           <button
             onClick={(e) => {
@@ -462,12 +464,11 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
                 <button
                   onClick={() => {
                     void dl.toggle();
-                    if (!dl.error) setTimeout(closeMenus, 0);
                   }}
-                  disabled={dl.busy}
+                  disabled={dl.status === "publishing"}
                   className="w-full text-left px-2 py-1.5 rounded hover:bg-neutral-800 flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-default"
                 >
-                  {dl.offline ? <DownloadCloud className="w-4 h-4 text-emerald-400" /> : <Download className="w-4 h-4" />}
+                  <DownloadControlIcon status={dl.status} progress={dl.progress} complete={dl.offline} failed={dl.publicIncomplete || dl.status === "failed"} />
                   {dl.label}
                 </button>
                 {dl.inList && !dl.offline && !dl.busy && (
@@ -586,23 +587,14 @@ function TrackRowComponent({ track, index, queue, onPlayOverride, showSimilarBad
                   <div className="sm:hidden space-y-2">
                     <button
                       onClick={() => {
-                        void dl.toggle().then((message) => message && closeMenus());
+                        void dl.toggle();
                       }}
-                      disabled={dl.busy}
+                      disabled={dl.status === "publishing"}
                       className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium hover:text-emerald-400 cursor-pointer disabled:opacity-60"
                     >
-                      {dl.offline ? <DownloadCloud className="w-5 h-5 text-emerald-400" /> : <Download className="w-5 h-5" />}
+                      <DownloadControlIcon status={dl.status} progress={dl.progress} complete={dl.offline} failed={dl.publicIncomplete || dl.status === "failed"} />
                       <span>{dl.label}</span>
                     </button>
-                    {dl.busy && (
-                      <button
-                        onClick={() => dl.cancel()}
-                        className="flex items-center gap-3 text-left py-2 px-1 text-sm font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
-                      >
-                        <X className="w-5 h-5" />
-                        <span>Cancel download</span>
-                      </button>
-                    )}
                     {dl.status === "failed" && (
                       <button
                         onClick={() => dl.retry()}

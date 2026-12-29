@@ -16,6 +16,26 @@
 export const SHELL_NAV_STORAGE_KEY = "shubhu_shell_nav_v1";
 export const DETAIL_FROM_SHELL_KEY = "shubhu_detail_from_shell_v1";
 export const DEFAULT_SHELL_VIEW = "home";
+export const DOWNLOADS_DEEP_LINK = "/?view=downloads";
+export const OPEN_DOWNLOADS_EVENT = "shubhu:open-downloads";
+
+/** A deep link is a one-shot shell navigation, not a persistent route. */
+export function consumeDownloadsHref(pathname: string, search: string, hash = ""): string | null {
+  if (pathname !== "/" && pathname !== "/index.html") return null;
+  const params = new URLSearchParams(search);
+  if (params.get("view") !== "downloads") return null;
+  params.delete("view");
+  const remaining = params.toString();
+  return pathname + (remaining ? "?" + remaining : "") + hash;
+}
+
+/** Prefer the mounted shell (no playback/download restart). If the shell is
+ * not ready, the URL itself carries the request across a cold navigation. */
+export function requestDownloadsOpen(target: Pick<Window, "dispatchEvent" | "location">): void {
+  if (target.dispatchEvent(new Event(OPEN_DOWNLOADS_EVENT, { cancelable: true }))) {
+    target.location.assign(DOWNLOADS_DEEP_LINK);
+  }
+}
 
 const MAX_STACK = 24;
 export const MAIN_SHELL_VIEWS = new Set(["home", "search", "library", "radio", "podcasts", "settings"]);
@@ -34,6 +54,7 @@ function emptyState(): ShellNavState {
 /** Human label for a shell view. Local playlists are `playlist:<id>`. */
 export function viewLabel(view: string): string {
   if (view.startsWith("playlist:")) return "Playlist";
+  if (view.startsWith("offline:")) return "Collection";
   if (view.startsWith("folder:")) return "Folder";
   switch (view) {
     case "home":

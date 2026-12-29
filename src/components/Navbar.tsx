@@ -24,9 +24,10 @@ interface NavbarProps {
   onOpenSearch: () => void;
   /** Phone Home renders its own header over the night-sky backdrop. */
   hideMobile?: boolean;
+  offline?: boolean;
 }
 
-export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch, onOpenProfile, onOpenSearch, hideMobile = false }: NavbarProps) {
+export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch, onOpenProfile, onOpenSearch, hideMobile = false, offline = false }: NavbarProps) {
   const { user } = usePlayer();
   const { jam } = useJam();
   const { sidebarCollapsed, currentView } = useAppShell();
@@ -34,7 +35,7 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
   const mobileSearchRef = useRef<HTMLInputElement | null>(null);
   const desktopSearchRef = useRef<HTMLInputElement | null>(null);
 
-  const { items: suggestions, loading: suggestionsLoading } = useSearchSuggestions(searchQuery);
+  const { items: suggestions, loading: suggestionsLoading } = useSearchSuggestions(offline ? "" : searchQuery);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
@@ -167,7 +168,7 @@ export function Navbar({ searchQuery, onSearchChange, onSearchSubmit, showSearch
   return (
     <header className={`shubhu-app-header ${showSearch ? "shubhu-header-phone-scroll" : ""} ${headerHidden ? "is-phone-hidden" : ""} ${hideMobile ? "hidden sm:flex" : "flex"} h-14 px-4 sm:px-6 items-center justify-between sticky top-0 z-20 backdrop-blur-xl border-b`}>
       {/* Mobile: Top left Shubhu logo icon */}
-      <div className="sm:hidden flex items-center gap-2 shrink-0">
+      <div className={offline ? "hidden" : "sm:hidden flex items-center gap-2 shrink-0"}>
         <ShubhuLogo className="w-8 h-8" />
         {!showSearch && (
           <span className="font-display font-bold text-white text-lg tracking-tight">Shubhu</span>

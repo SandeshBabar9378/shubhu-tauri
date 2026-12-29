@@ -833,13 +833,81 @@ object ShubhuAudioScanner {
 object ShubhuPublicDownloads {
   private const val TAG = "ShubhuDownloads"
   const val ROOT = "Music/Shubhu"
+  private const val PENDING_COPIES = "shubhu_pending_public_copies"
 
   /** Shown in Settings; built from the same folder the publisher writes to. */
   fun downloadsFolderLabel(): String = "Internal Storage/$ROOT/Downloads"
 
-  fun publishDownload(ctx: Context, title: String, source: File, mimeType: String?): JSONObject {
-    val safeTitle = ShubhuPublicStorage.sanitizeFolderName(title.trim(), "Song")
-    return publishAudio(ctx, title, source, mimeType, "Downloads/$safeTitle")
+  @Synchronized
+  fun publishDownload(
+    ctx: Context, title: String, source: File, mimeType: String?, destination: String? = null,
+  ): JSONObject {
+    val collection = destination?.let { runCatching { JSONObject(it) }.getOrNull() }
+    val id = collection?.optString("id").orEmpty()
+    val kind = collection?.optString("kind").orEmpty()
+    val name = collection?.optString("title").orEmpty()
+    var folder = "Downloads"
+    if (id.isNotBlank() && name.isNotBlank() && kind in setOf("playlist", "album", "mix", "liked", "podcast")) {
+      val prefs = ctx.getSharedPreferences("shubhu_download_folders", Context.MODE_PRIVATE)
+      val key = "$kind:$id"
+      val previous = prefs.getString(key, null)
+      if (previous != null) {
+        folder = previous
+      } else {
+        val base = ShubhuPublicStorage.sanitizeFolderName(name, "Collection").trimStart('.').ifBlank { "Collection" }.take(70)
+        val used = prefs.all.values.filterIsInstance<String>().toSet() + "Downloads"
+        folder = ShubhuPublicStorage.uniqueFolderName(base, used)
+        if (!prefs.edit().putString(key, folder).commit()) {
+          return errorJson("folder_unavailable", "Could not save the collection's download folder.")
+        }
+      }
+    }
+    return publishAudio(ctx, title, source, mimeType, "Downloads/$folder")
+  }
+
+  /** Retire a prior song-folder copy only when both files match app receipts. */
+  @Synchronized
+  fun retireSongFolderCopy(ctx: Context, oldUri: String, newUri: String, title: String): Boolean {
+    if (oldUri.isBlank() || newUri.isBlank() || oldUri == newUri) return false
+    val prefs = ctx.getSharedPreferences("shubhu_public_copies", Context.MODE_PRIVATE)
+    val receipts = prefs.all.values.mapNotNull {
+      (it as? String)?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+    }
+    val root = "$ROOT/Downloads/"
+    val legacyFolder = root + ShubhuPublicStorage.sanitizeFolderName(title.trim(), "Song") + "/"
+    fun valid(value: String, folder: (String) -> Boolean): Pair<Uri, JSONObject>? {
+      val uri = Uri.parse(value)
+      val receipt = receipts.firstOrNull {
+        it.optString("uri") == value && folder(it.optString("relativePath"))
+      } ?: return null
+      if (!hasPublicCopy(ctx, value, receipt.optLong("bytes"))) return null
+      val hash = runCatching { ctx.contentResolver.openInputStream(uri)?.let { digest(it) } }.getOrNull()
+      if (hash.isNullOrEmpty() || hash != receipt.optString("sha256")) return null
+      return uri to receipt
+    }
+    val (old, receipt) = valid(oldUri) { it == legacyFolder } ?: return false
+    val (_, replacement) = valid(newUri) {
+      it.startsWith(root) && it.removePrefix(root).trimEnd('/').let { name -> name.isNotEmpty() && '/' !in name }
+    } ?: return false
+    val sourceDigests = prefs.all.entries.mapNotNull { (key, value) ->
+      if (value == receipt.toString()) key.substringAfterLast(':') else null
+    }.toSet()
+    val sameSource = prefs.all.entries.any { (key, value) ->
+      value == replacement.toString() && key.substringAfterLast(':') in sourceDigests
+    }
+    if (!sameSource) return false
+    return runCatching {
+      when (old.scheme) {
+        "content" -> old.authority == "media" && ctx.contentResolver.delete(old, null, null) == 1
+        "file" -> {
+          val file = old.path?.let(::File)?.canonicalFile ?: return@runCatching false
+          val music = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+          val expected = File(music, legacyFolder.removePrefix("Music/")).canonicalFile
+          file.parentFile == expected && file.delete()
+        }
+        else -> false
+      }
+    }.getOrDefault(false)
   }
 
   /** Inspect the actual container and codec; the provider's MIME may be wrong. */
@@ -934,7 +1002,7 @@ object ShubhuPublicDownloads {
         val stored = verifyStored(ctx.contentResolver, uri)
         if (stored != null && stored.optLong("size") == previous.optLong("bytes") &&
             stored.optString("relativePath") == folder && stored.optString("displayName") == previous.optString("displayName") &&
-            stored.optString("mimeType") == previous.optString("mimeType") &&
+            sameFormat(previous.optString("mimeType"), stored.optString("mimeType")) &&
             runCatching { ctx.contentResolver.openInputStream(uri)?.let { digest(it) } == previous.optString("sha256") }.getOrDefault(false)) {
           return previous.put("existing", true).put("sourceBytes", source.length())
         }
@@ -982,6 +1050,18 @@ object ShubhuPublicDownloads {
     val resolver = app.contentResolver
     val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     val bytes = source.length()
+    val pending = app.getSharedPreferences(PENDING_COPIES, Context.MODE_PRIVATE)
+    // Only receipts from this publisher are eligible for cleanup, and only
+    // while MediaStore still marks them pending. Finalized files are kept.
+    for (key in pending.all.keys) {
+      val stale = Uri.parse(key)
+      val handled = runCatching {
+        resolver.query(stale, arrayOf(MediaStore.Audio.Media.IS_PENDING), null, null, null)?.use {
+          if (it.moveToFirst() && it.getInt(0) == 1) resolver.delete(stale, null, null) == 1 else true
+        } ?: false
+      }.getOrDefault(false)
+      if (handled) pending.edit().remove(key).apply()
+    }
 
     try {
       // Reuse an identical public copy if one already exists, otherwise pick a
@@ -997,7 +1077,7 @@ object ShubhuPublicDownloads {
         }.getOrDefault(false)
         val stored = if (sameBytes) verifyStored(resolver, existingUri) else null
         if (stored != null && stored.optString("relativePath") == folder &&
-            stored.optString("displayName") == displayName && stored.optString("mimeType") == mime &&
+            stored.optString("displayName") == displayName && sameFormat(mime, stored.optString("mimeType")) &&
             stored.optLong("size", -1L) == bytes) {
           val publicPath = "Internal storage/$folder$displayName"
           Log.i(TAG, "public audio already exists path=$publicPath bytes=$bytes")
@@ -1030,28 +1110,47 @@ object ShubhuPublicDownloads {
       val uri = resolver.insert(collection, values)
         ?: throw IOException("Android MediaStore did not create a file entry.")
       try {
+        if (!pending.edit().putBoolean(uri.toString(), true).commit()) {
+          throw IOException("Could not record the pending public copy.")
+        }
         val out = resolver.openOutputStream(uri, "w")
           ?: throw IOException("Could not open the public download file for writing.")
-        out.use { stream ->
+        val written = out.use { stream ->
           source.inputStream().use { input -> input.copyTo(stream) }
         }
+        if (written != bytes) throw IOException("Public copy stopped at $written of $bytes bytes.")
         val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
-        resolver.update(uri, done, null, null)
+        if (resolver.update(uri, done, null, null) != 1) throw IOException("MediaStore did not finalize the public file.")
+        pending.edit().remove(uri.toString()).apply()
       } catch (t: Throwable) {
-        runCatching { resolver.delete(uri, null, null) }
+        if (runCatching { resolver.delete(uri, null, null) }.getOrDefault(0) == 1) {
+          pending.edit().remove(uri.toString()).apply()
+        }
         throw t
       }
       // Verify the stored entry: the real MediaStore row, its size and its
       // actual location. Never report success from the request values alone.
-      val stored = verifyStored(resolver, uri)
-      if (stored == null || stored.optLong("size", -1L) != bytes ||
-          stored.optString("relativePath") != folder || stored.optString("mimeType") != mime) {
-        runCatching { resolver.delete(uri, null, null) }
-        Log.w(TAG, "public audio verify failed uri=$uri expected=$bytes got=${stored?.optLong("size", -1L)}")
+      var stored = verifyStored(resolver, uri)
+      repeat(2) {
+        if (stored == null) {
+          Thread.sleep(80)
+          stored = verifyStored(resolver, uri)
+        }
+      }
+      val verified = stored
+      if (verified == null || verified.optLong("size", -1L) != bytes ||
+          verified.optString("relativePath") != folder || !sameFormat(mime, verified.optString("mimeType")) ||
+          !verified.optString("displayName").endsWith(".$ext", ignoreCase = true)) {
+        // A delayed or mismatched metadata row does not justify deleting a
+        // complete, finalized file. Recovery can recheck it and reuse it.
+        if (verified != null && verified.optLong("size", -1L) != bytes) {
+          runCatching { resolver.delete(uri, null, null) }
+        }
+        Log.w(TAG, "public audio verify failed uri=$uri expected=$bytes got=${verified?.optLong("size", -1L)}")
         return errorJson("verify_failed", "The public copy could not be verified in Music/Shubhu/Downloads.")
       }
-      val actualName = stored.optString("displayName", displayName).ifBlank { displayName }
-      val actualFolder = stored.optString("relativePath", folder).let { if (it.endsWith("/")) it else "$it/" }
+      val actualName = verified.optString("displayName", displayName).ifBlank { displayName }
+      val actualFolder = verified.optString("relativePath", folder).let { if (it.endsWith("/")) it else "$it/" }
       val publicPath = "Internal Storage/$actualFolder$actualName"
       Log.i(TAG, "saved public audio path=$publicPath bytes=$bytes uri=$uri")
       return JSONObject()
@@ -1117,8 +1216,14 @@ object ShubhuPublicDownloads {
         dest = File(dir, displayName)
         suffix += 1
       }
-      source.inputStream().use { input ->
-        FileOutputStream(dest).use { out -> input.copyTo(out) }
+      if (!dest.createNewFile()) throw IOException("The public filename is already in use.")
+      try {
+        source.inputStream().use { input ->
+          FileOutputStream(dest).use { out -> input.copyTo(out) }
+        }
+      } catch (t: Throwable) {
+        runCatching { dest.delete() }
+        throw t
       }
       if (!dest.exists() || dest.length() != bytes) {
         runCatching { dest.delete() }
@@ -1143,6 +1248,13 @@ object ShubhuPublicDownloads {
     }
   }
 
+  // MediaProvider can canonicalize MIME types (such as audio/x-m4a) while scanning.
+  private fun sameFormat(requested: String, stored: String): Boolean {
+    val extension = ShubhuPublicStorage.extensionForAudioMimeType(requested)
+    return extension.isNotEmpty() && (extension == ShubhuPublicStorage.extensionForAudioMimeType(stored) ||
+      (extension == "ogg" && stored.equals("audio/opus", ignoreCase = true)))
+  }
+
   private fun verifyStored(
     resolver: android.content.ContentResolver,
     uri: Uri,
@@ -1158,10 +1270,11 @@ object ShubhuPublicDownloads {
       )
       resolver.query(uri, projection, null, null, null)?.use { c ->
         if (!c.moveToFirst() || c.getInt(4) != 0) return null
-        if (resolver.openInputStream(uri)?.use { it.read() >= 0 } != true) return null
+        val bytes = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: return null
+        if (bytes <= 0) return null
         JSONObject()
           .put("id", c.getLong(0))
-          .put("size", if (c.isNull(1)) -1L else c.getLong(1))
+          .put("size", bytes)
           .put("displayName", c.getString(2) ?: "")
           .put("relativePath", c.getString(3) ?: "")
           .put("mimeType", c.getString(5) ?: "")
@@ -1169,6 +1282,24 @@ object ShubhuPublicDownloads {
     } catch (_: Throwable) {
       null
     }
+  }
+
+  /** Check an existing receipt without asking for read access to other apps' files. */
+  fun hasPublicCopy(ctx: Context, value: String, bytes: Long): Boolean {
+    if (bytes <= 0L) return false
+    val uri = Uri.parse(value)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && uri.scheme == "file") {
+      val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+      val path = uri.path ?: return false
+      return runCatching {
+        val file = File(path).canonicalFile
+        file.path.startsWith(File(root, "Shubhu/Downloads").canonicalPath + "/") &&
+          file.isFile && file.canRead() && file.length() == bytes
+      }.getOrDefault(false)
+    }
+    if (uri.scheme != "content" || uri.authority != "media") return false
+    val stored = verifyStored(ctx.contentResolver, uri) ?: return false
+    return stored.optString("relativePath").startsWith("$ROOT/Downloads/") && stored.optLong("size") == bytes
   }
 
   /**
@@ -1191,15 +1322,260 @@ object ShubhuPublicDownloads {
       return errorJson("not_found", "No downloaded offline copy was found for this song.")
     }
     val cat = ShubhuPublicStorage.sanitizeFolderName(category.trim().ifEmpty { "Downloads" }, "Downloads")
+    if (cat.equals("Downloads", ignoreCase = true)) {
+      return publishDownload(ctx, title, file, mimeType)
+    }
     val subParts = folder.orEmpty().split('/')
       .map { ShubhuPublicStorage.sanitizeFolderName(it.trim(), "").trim() }
       .filter { it.isNotEmpty() }
     val relativeFolder = when {
       subParts.isNotEmpty() -> "$cat/${subParts.joinToString("/")}"
-      cat == "Downloads" -> "$cat/${ShubhuPublicStorage.sanitizeFolderName(title.trim(), "Song")}"
       else -> cat
     }
     return publishAudio(ctx, title, file, mimeType, relativeFolder)
+  }
+
+  // ── Managed lyrics sidecars (.lyrics.json) ────────────────────────────────
+  // One sidecar sits next to the published audio in the same collection
+  // folder. Every write is read back and verified before success is reported.
+
+  private fun sidecarNameFor(displayName: String): String {
+    val base = if (displayName.contains('.')) displayName.substringBeforeLast('.') else displayName
+    return "$base.lyrics.json"
+  }
+
+  private fun audioLocationApi29(ctx: Context, audioUri: String, audioPath: String?): JSONObject? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    return try {
+      val uri = Uri.parse(audioUri)
+      if (uri.scheme != "content" || uri.authority != "media") return null
+      ctx.contentResolver.query(
+        uri,
+        arrayOf(MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.MediaColumns.OWNER_PACKAGE_NAME),
+        null, null, null,
+      )?.use { c ->
+        if (!c.moveToFirst()) return null
+        val folder = c.getString(0) ?: ""
+        val name = c.getString(1) ?: ""
+        val owner = c.getString(2)
+        if (!folder.startsWith("Music/Shubhu/Downloads/") || name.isEmpty()) return null
+        if (!owner.isNullOrBlank() && owner != ctx.packageName) return null
+        if (audioPath.isNullOrBlank() || !audioPath.endsWith(folder + name)) return null
+        JSONObject()
+          .put("folder", folder)
+          .put("name", name)
+          .put("sidecar", sidecarNameFor(name))
+      }
+    } catch (_: Throwable) { null }
+  }
+
+  private fun legacyAudioFile(audioUri: String, audioPath: String?): File? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return null
+    return try {
+      val uri = Uri.parse(audioUri)
+      val path = if (uri.scheme == "file") uri.path else audioPath
+      if (path.isNullOrBlank()) return null
+      val file = File(path).canonicalFile
+      @Suppress("DEPRECATION")
+      val root = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Shubhu/Downloads").canonicalFile
+      if (!file.isFile || !file.path.startsWith(root.path + File.separator)) return null
+      file
+    } catch (_: Throwable) { null }
+  }
+
+  private fun querySidecarApi29(
+    resolver: android.content.ContentResolver,
+    folder: String,
+    name: String,
+  ): JSONObject? {
+    val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    val selection = "${MediaStore.Files.FileColumns.RELATIVE_PATH} = ? AND ${MediaStore.Files.FileColumns.DISPLAY_NAME} = ?"
+    return try {
+      resolver.query(
+        collection,
+        arrayOf(
+          MediaStore.Files.FileColumns._ID,
+          MediaStore.Files.FileColumns.SIZE,
+          MediaStore.Files.FileColumns.DISPLAY_NAME,
+          MediaStore.Files.FileColumns.RELATIVE_PATH,
+          MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+          MediaStore.MediaColumns.IS_PENDING,
+        ),
+        selection, arrayOf(folder, name), null,
+      )?.use { c ->
+        if (!c.moveToFirst()) null else JSONObject()
+          .put("id", c.getLong(0))
+          .put("size", if (c.isNull(1)) -1L else c.getLong(1))
+          .put("displayName", c.getString(2) ?: "")
+          .put("relativePath", c.getString(3) ?: "")
+          .put("owner", c.getString(4) ?: "")
+          .put("pending", if (c.isNull(5)) 0 else c.getInt(5))
+      }
+    } catch (_: Throwable) { null }
+  }
+
+  @Synchronized
+  fun writeLyricsSidecar(ctx: Context, audioUri: String, audioPath: String?, json: String): JSONObject {
+    if (json.isBlank()) return errorJson("invalid_lyrics", "Lyrics file is empty.")
+    val bytes = json.toByteArray(Charsets.UTF_8)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      val audio = legacyAudioFile(audioUri, audioPath)
+        ?: return errorJson("not_managed", "Audio file is not a managed Shubhu download.")
+      return try {
+        val sidecar = File(audio.parentFile, sidecarNameFor(audio.name))
+        FileOutputStream(sidecar, false).use { it.write(bytes) }
+        val stored = sidecar.readText(Charsets.UTF_8)
+        if (!sidecar.isFile || sidecar.length() != bytes.size.toLong() || stored != json) {
+          return errorJson("verify_failed", "The lyrics file could not be verified.")
+        }
+        JSONObject()
+          .put("ok", true)
+          .put("verified", true)
+          .put("uri", Uri.fromFile(sidecar).toString())
+          .put("publicPath", "Internal Storage/Music/Shubhu/Downloads/${audio.parentFile?.name}/${sidecar.name}")
+          .put("bytes", sidecar.length())
+      } catch (t: Throwable) {
+        errorJson("write_failed", t.message ?: "Could not write the lyrics file.")
+      }
+    }
+    val location = audioLocationApi29(ctx, audioUri, audioPath)
+      ?: return errorJson("not_managed", "Audio file is not a verified Shubhu download.")
+    val folder = location.getString("folder") ?: ""
+    val sidecarName = location.getString("sidecar") ?: return errorJson("invalid_lyrics", "Invalid sidecar name.")
+    val resolver = ctx.contentResolver
+    val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    return try {
+      val existing = querySidecarApi29(resolver, folder, sidecarName)
+      if (existing != null) {
+        val owner = existing.optString("owner", "")
+        if (owner.isNotBlank() && owner != ctx.packageName) {
+          return errorJson("not_managed", "Existing lyrics file belongs to another app.")
+        }
+        val existingUri = ContentUris.withAppendedId(collection, existing.optLong("id"))
+        val same = existing.optLong("size", -1L) == bytes.size.toLong() && runCatching {
+          resolver.openInputStream(existingUri)?.use { it.readBytes().toString(Charsets.UTF_8) == json } ?: false
+        }.getOrDefault(false)
+        if (!same) {
+          resolver.openOutputStream(existingUri, "wt")?.use { it.write(bytes) }
+            ?: return errorJson("write_failed", "Could not update the lyrics file.")
+        }
+        // Re-read the stored file before reporting success.
+        val verified = runCatching {
+          resolver.openInputStream(existingUri)?.use { it.readBytes().toString(Charsets.UTF_8) == json } ?: false
+        }.getOrDefault(false)
+        if (!verified) return errorJson("verify_failed", "The lyrics file could not be verified.")
+        return JSONObject()
+          .put("ok", true)
+          .put("verified", true)
+          .put("existing", same)
+          .put("uri", existingUri.toString())
+          .put("publicPath", "Internal Storage/$folder$sidecarName")
+          .put("bytes", bytes.size)
+      }
+      val values = ContentValues().apply {
+        put(MediaStore.Files.FileColumns.DISPLAY_NAME, sidecarName)
+        put(MediaStore.Files.FileColumns.MIME_TYPE, "application/json")
+        put(MediaStore.Files.FileColumns.RELATIVE_PATH, folder)
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+      }
+      val uri = resolver.insert(collection, values)
+        ?: return errorJson("publish_failed", "Android did not create the lyrics file.")
+      try {
+        val out = resolver.openOutputStream(uri, "w")
+          ?: throw IOException("Could not open the lyrics file for writing.")
+        out.use { it.write(bytes) }
+        val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+        resolver.update(uri, done, null, null)
+      } catch (t: Throwable) {
+        runCatching { resolver.delete(uri, null, null) }
+        throw t
+      }
+      val stored = try {
+        resolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+      } catch (_: Throwable) { null }
+      if (stored != json) {
+        runCatching { resolver.delete(uri, null, null) }
+        return errorJson("verify_failed", "The lyrics file could not be verified in public storage.")
+      }
+      JSONObject()
+        .put("ok", true)
+        .put("verified", true)
+        .put("existing", false)
+        .put("uri", uri.toString())
+        .put("publicPath", "Internal Storage/$folder$sidecarName")
+        .put("bytes", bytes.size)
+    } catch (t: Throwable) {
+      Log.w(TAG, "lyrics sidecar write failed: ${t.javaClass.simpleName}: ${t.message}")
+      errorJson("publish_failed", t.message ?: "Could not save the lyrics file in public storage.")
+    }
+  }
+
+  fun readLyricsSidecar(ctx: Context, audioUri: String, audioPath: String?): JSONObject {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      val audio = legacyAudioFile(audioUri, audioPath)
+        ?: return errorJson("not_managed", "Audio file is not a managed Shubhu download.")
+      return try {
+        val sidecar = File(audio.parentFile, sidecarNameFor(audio.name))
+        if (!sidecar.isFile) return errorJson("not_found", "Lyrics file not found.")
+        JSONObject()
+          .put("ok", true)
+          .put("verified", true)
+          .put("content", sidecar.readText(Charsets.UTF_8))
+      } catch (t: Throwable) {
+        errorJson("read_failed", t.message ?: "Could not read the lyrics file.")
+      }
+    }
+    val location = audioLocationApi29(ctx, audioUri, audioPath)
+      ?: return errorJson("not_managed", "Audio file is not a verified Shubhu download.")
+    val folder = location.getString("folder") ?: ""
+    val sidecarName = location.getString("sidecar") ?: return errorJson("invalid_lyrics", "Invalid sidecar name.")
+    return try {
+      val resolver = ctx.contentResolver
+      val existing = querySidecarApi29(resolver, folder, sidecarName)
+        ?: return errorJson("not_found", "Lyrics file not found.")
+      val uri = ContentUris.withAppendedId(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), existing.optLong("id"))
+      val content = resolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        ?: return errorJson("read_failed", "Could not read the lyrics file.")
+      JSONObject()
+        .put("ok", true)
+        .put("verified", true)
+        .put("content", content)
+        .put("publicPath", "Internal Storage/$folder$sidecarName")
+    } catch (t: Throwable) {
+      errorJson("read_failed", t.message ?: "Could not read the lyrics file.")
+    }
+  }
+
+  fun deleteLyricsSidecar(ctx: Context, audioUri: String, audioPath: String?): JSONObject {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      val audio = legacyAudioFile(audioUri, audioPath)
+        ?: return errorJson("not_managed", "Audio file is not a managed Shubhu download.")
+      return try {
+        val sidecar = File(audio.parentFile, sidecarNameFor(audio.name))
+        val removed = !sidecar.exists() || sidecar.delete()
+        if (removed) JSONObject().put("ok", true) else errorJson("delete_failed", "Could not delete the lyrics file.")
+      } catch (t: Throwable) {
+        errorJson("delete_failed", t.message ?: "Could not delete the lyrics file.")
+      }
+    }
+    val location = audioLocationApi29(ctx, audioUri, audioPath)
+      ?: return errorJson("not_managed", "Audio file is not a verified Shubhu download.")
+    val folder = location.getString("folder") ?: ""
+    val sidecarName = location.getString("sidecar") ?: return errorJson("invalid_lyrics", "Invalid sidecar name.")
+    return try {
+      val resolver = ctx.contentResolver
+      val existing = querySidecarApi29(resolver, folder, sidecarName)
+        ?: return JSONObject().put("ok", true)
+      val owner = existing.optString("owner", "")
+      if (owner.isNotBlank() && owner != ctx.packageName) {
+        return errorJson("not_managed", "The lyrics file belongs to another app.")
+      }
+      val uri = ContentUris.withAppendedId(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), existing.optLong("id"))
+      val deleted = resolver.delete(uri, null, null)
+      JSONObject().put("ok", deleted > 0)
+    } catch (t: Throwable) {
+      errorJson("delete_failed", t.message ?: "Could not delete the lyrics file.")
+    }
   }
 
   private fun buildRelativePath(relativeFolder: String): String {

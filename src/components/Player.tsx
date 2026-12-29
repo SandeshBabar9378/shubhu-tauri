@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { VolumeIcon } from "@/components/VolumeIcon";
 import { CHALEYA_TRACK } from "@/lib/musicProvider";
+import { useConnectivity } from "@/lib/connectivity";
 import { usePlayer } from "@/context/PlayerContext";
 import { usePlaybackTime } from "@/context/playbackClock";
 import { useAppShell } from "@/context/AppShellContext";
@@ -28,11 +29,13 @@ import {
   AnimatedShuffle,
 } from "@/components/animations/MotionIcons";
 import "@/components/ui/MotionIcons.css";
+import "@/components/mobile/MiniPlayerSwipe.css";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { AddToPlaylistModal } from "@/components/AddToPlaylistModal";
 import { MobilePlayer } from "@/components/MobilePlayer";
 import { RadioFooter } from "@/components/radio/RadioFooter";
 import { RadioMiniBar } from "@/components/radio/RadioMiniBar";
+import { MiniSwipeLayout } from "@/components/mobile/MiniSwipeLayout";
 import { OgMiniBar } from "@/components/mobile/OgMiniBar";
 import { useTheme } from "@/context/ThemeContext";
 
@@ -60,6 +63,7 @@ function formatTime(seconds: number): string {
 
 /** The phone mini player that floats above the bottom dock. */
 function MobileMiniBar({
+  trackKey,
   cover,
   title,
   artist,
@@ -67,7 +71,9 @@ function MobileMiniBar({
   onOpen,
   onToggle,
   onNext,
+  onPrevious,
 }: {
+  trackKey: string;
   cover: string;
   title: string;
   artist: string;
@@ -75,34 +81,10 @@ function MobileMiniBar({
   onOpen: () => void;
   onToggle: () => void;
   onNext: () => void;
+  onPrevious: () => void;
 }) {
   return (
-    <div
-      className="shubhu-mobile-mini-bar flex items-center gap-3 rounded-[18px] px-2.5 py-2"
-      data-playing={isPlaying ? "true" : "false"}
-    >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        key={`mini-art-${cover}`}
-        src={cover}
-        alt=""
-        crossOrigin="anonymous"
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        decoding="async"
-        onError={(event) => applyStableArtworkFallback(event.currentTarget)}
-        onClick={onOpen}
-        className="shubhu-mini-art h-[46px] w-[46px] shrink-0 cursor-pointer rounded-[11px] object-cover"
-        suppressHydrationWarning
-      />
-      <button
-        type="button"
-        onClick={onOpen}
-        className="min-w-0 flex-1 cursor-pointer text-left"
-      >
-        <p key={`mini-title-${title}`} className="shubhu-mini-meta truncate text-[13.5px] font-semibold leading-tight text-white">{title}</p>
-        <p key={`mini-artist-${artist}`} className="shubhu-mini-meta mt-0.5 truncate text-[11px] leading-tight text-[var(--color-neutral-400)]">{artist}</p>
-      </button>
+    <MiniSwipeLayout trackKey={trackKey} onNext={onNext} onPrevious={onPrevious} cover={cover} title={title} artist={artist} onOpen={onOpen} playing={isPlaying} className="shubhu-mobile-mini-bar flex items-center gap-3 rounded-[18px] px-2.5 py-2">
       <button
         type="button"
         onClick={onToggle}
@@ -125,7 +107,7 @@ function MobileMiniBar({
       >
         <SkipForward className="h-[18px] w-[18px] fill-current" />
       </button>
-    </div>
+    </MiniSwipeLayout>
   );
 }
 
@@ -226,6 +208,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
     }
   }, [bothSidebarsOpen, activePopover]);
 
+  const { isOffline } = useConnectivity();
   const cover = getTrackArtworkUrl(currentTrack, "hq", mode);
   const dominantColor = useDominantColor(getTrackArtworkUrl(currentTrack, "hq", mode));
   // The mobile bar keeps the track's stored artwork URL; the desktop footer
@@ -281,11 +264,12 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
   // Before the first play the phone still shows a real, resumable song in the
   // mini bar. Desktop keeps its empty footer exactly as before.
   if (!currentTrack) {
-    if (hideMobile) return null;
+    if (hideMobile || isOffline) return null;
     return (
       <div className="shubhu-mobile-mini-dock sm:hidden fixed left-3 right-3 z-40">
         {isOgTheme ? (
           <OgMiniBar
+            trackKey={CHALEYA_TRACK.id}
             cover={getStableTrackArtworkUrl(CHALEYA_TRACK, "hq", mode)}
             title={CHALEYA_TRACK.title}
             artist={CHALEYA_TRACK.artist}
@@ -293,9 +277,11 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
             onOpen={() => void playTrack(CHALEYA_TRACK)}
             onToggle={() => void playTrack(CHALEYA_TRACK)}
             onNext={nextTrack}
+            onPrevious={prevTrack}
           />
         ) : (
           <MobileMiniBar
+            trackKey={CHALEYA_TRACK.id}
             cover={getStableTrackArtworkUrl(CHALEYA_TRACK, "hq", mode)}
             title={CHALEYA_TRACK.title}
             artist={CHALEYA_TRACK.artist}
@@ -303,6 +289,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
             onOpen={() => void playTrack(CHALEYA_TRACK)}
             onToggle={() => void playTrack(CHALEYA_TRACK)}
             onNext={nextTrack}
+            onPrevious={prevTrack}
           />
         )}
       </div>
@@ -659,6 +646,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
           {!mobileExpanded &&
             (isOgTheme ? (
               <OgMiniBar
+                trackKey={currentTrack.id}
                 cover={mobileCover}
                 title={currentTrack.title}
                 artist={currentTrack.artist}
@@ -666,9 +654,11 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
                 onOpen={() => setMobileExpanded(true)}
                 onToggle={togglePlay}
                 onNext={nextTrack}
+                onPrevious={prevTrack}
               />
             ) : (
               <MobileMiniBar
+                trackKey={currentTrack.id}
                 cover={mobileCover}
                 title={currentTrack.title}
                 artist={currentTrack.artist}
@@ -676,6 +666,7 @@ export function Player({ embedded = false, hideDesktop = false, hideMobile = fal
                 onOpen={() => setMobileExpanded(true)}
                 onToggle={togglePlay}
                 onNext={nextTrack}
+                onPrevious={prevTrack}
               />
             ))}
         </div>

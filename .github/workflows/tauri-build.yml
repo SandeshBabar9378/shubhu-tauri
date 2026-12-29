@@ -1,22 +1,69 @@
-name: Build Shubhu apps (APK + EXE)
+name: Build Shubhu Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, integration/experimental-consolidation]
     paths:
       - "src-tauri/**"
       - "src/**"
       - ".github/workflows/tauri-build.yml"
       - "package.json"
       - "package-lock.json"
+      - "next.config.ts"
+      - "scripts/**"
+      - "public/**"
+
+permissions:
+  contents: read
 
 jobs:
+  android-signing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check Android signing configuration
+        shell: bash
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+        run: |
+          missing=0
+          for name in ANDROID_KEY_ALIAS ANDROID_STORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_BASE64; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              missing=1
+            fi
+          done
+          if (( missing )); then
+            exit 1
+          fi
+          store="$(mktemp "$RUNNER_TEMP/shubhu-signing.XXXXXX")"
+          trap 'rm -f "$store"' EXIT
+          if ! printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$store"; then
+            echo "::error::ANDROID_KEY_BASE64 is invalid base64."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$store" -storepass:env ANDROID_STORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::The Android keystore could not be opened with the configured password and alias."
+            exit 1
+          fi
+          echo "Android keystore and alias verified. APK verification will match the APK signer certificate to this release keystore."
+
   android-apk:
+    needs: android-signing
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify integration commit checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Building exact commit $GITHUB_SHA"
 
       - uses: actions/setup-node@v4
         with:
@@ -35,8 +82,7 @@ jobs:
           fi
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-36" "ndk;29.0.13846066"
-          "$SDKMANAGER" "build-tools;36.0.0" || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "platforms;android-37.0" "ndk;29.0.13846066" "build-tools;36.0.0"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -55,10 +101,27 @@ jobs:
           export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"
           npm run tauri -- android init --ci --skip-targets-install
 
+      - name: Install corrected Android launcher and notification assets
+        run: |
+          RES=src-tauri/gen/android/app/src/main/res
+          mkdir -p "$RES"
+          # tauri android init writes its own launcher icons. Overlay the
+          # authentic Shubhu S logo (adaptive, legacy, round, densities) and
+          # the monochrome notification icons after init so the build never
+          # overwrites them.
+          cp -R src-tauri/icons/android/. "$RES/"
+          test -f "$RES/mipmap-anydpi-v26/ic_launcher.xml"
+          test -f "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
+          test -f "$RES/mipmap-xxxhdpi/ic_launcher_foreground.png"
+          test -f "$RES/drawable/ic_download_paused.xml"
+          echo "Installed Shubhu launcher + notification assets into $RES"
+
       - name: Patch Android native sources (system bar insets + public storage)
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import json
+          import re
 
           sources = sorted(Path("src-tauri/android").glob("*.kt"))
           if not sources:
@@ -73,13 +136,16 @@ jobs:
               line for line in matches[0].read_text().splitlines()
               if line.startswith("package ")
           )
+          identifier = json.loads(Path("src-tauri/tauri.conf.json").read_text())["identifier"]
+          gradle = Path("src-tauri/gen/android/app/build.gradle.kts").read_text()
+          if package_line != f"package {identifier}" or not re.search(r'applicationId\s*=\s*"' + re.escape(identifier) + r'"', gradle):
+              raise SystemExit("Generated Android package and application ID must match the Tauri identifier.")
           for source in sources:
-              lines = [
-                  package_line if line.startswith("package ") else line
-                  for line in source.read_text().splitlines()
-              ]
+              content = source.read_text()
+              if content.splitlines()[0] != package_line:
+                  raise SystemExit(f"Android package mismatch in {source}")
               target = target_dir / source.name
-              target.write_text("\n".join(lines) + "\n")
+              target.write_text(content)
               print(f"Patched {target} ({package_line})")
           PY
 
@@ -87,6 +153,7 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import json
           import re
 
           manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
@@ -124,6 +191,7 @@ jobs:
               "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.WAKE_LOCK",
+              "android.permission.ACCESS_NETWORK_STATE",
           ]
           for perm in perms:
               if perm not in text:
@@ -132,8 +200,17 @@ jobs:
                       f'    <uses-permission android:name="{perm}" />\n    <application',
                       1,
                   )
-          services = """        <service
-                      android:name="com.shubhu.music.ShubhuPlaybackService"
+          identifier = json.loads(Path("src-tauri/tauri.conf.json").read_text())["identifier"]
+          # Keep the legacy round launcher icon wired to our round mipmap.
+          if "android:roundIcon" not in text:
+              text = re.sub(
+                  r"(<application\b[^>]*?)(\s*>)",
+                  r'\1\n        android:roundIcon="@mipmap/ic_launcher_round"\2',
+                  text,
+                  count=1,
+              )
+          services = f"""        <service
+                      android:name="{identifier}.ShubhuPlaybackService"
                       android:enabled="true"
                       android:exported="false"
                       android:foregroundServiceType="mediaPlayback">
@@ -142,10 +219,14 @@ jobs:
                       </intent-filter>
                   </service>
                   <service
-                      android:name="com.shubhu.music.ShubhuDownloadService"
+                      android:name="{identifier}.ShubhuDownloadService"
                       android:enabled="true"
                       android:exported="false"
                       android:foregroundServiceType="dataSync" />
+                  <receiver
+                      android:name="{identifier}.DownloadNotificationDismissReceiver"
+                      android:enabled="true"
+                      android:exported="false" />
           """
           if "ShubhuPlaybackService" not in text:
               text = text.replace("</application>", services + "    </application>", 1)
@@ -154,8 +235,9 @@ jobs:
           for line in text.splitlines():
               if "uses-permission" in line:
                   print(" ", line.strip())
+          PY
 
-      - name: Setup Android signing
+      - name: Configure Android build
         run: |
           cd src-tauri/gen/android
           # The native Media3 audio plugin requires Android 8.0 (API 26).
@@ -218,11 +300,6 @@ jobs:
           print("Patched root build.gradle.kts (compileSdk 37, Kotlin 2.5.0, jitpack, 4g heap)")
           print(root_gradle.read_text()[:520])
           PY
-          printf 'keyAlias=%s\n' "${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
-          printf 'storePassword=%s\n' "${{ secrets.ANDROID_STORE_PASSWORD }}" >> keystore.properties
-          printf 'keyPassword=%s\n' "${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties
-          base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > "$RUNNER_TEMP/shubhu-release.keystore"
-          printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
           cat >> app/build.gradle.kts <<'EOF'
           dependencies {
               implementation("androidx.media3:media3-exoplayer:1.4.1")
@@ -241,6 +318,31 @@ jobs:
               }
           }
           EOF
+          cat >> app/proguard-rules.pro <<'EOF'
+
+          # InnerTubeX stream extraction + QuickJS player program + kotlinx.serialization
+          -keep class com.metrolist.innertubex.** { *; }
+          -keep class meow.nyx.quackjs.** { *; }
+          -dontwarn com.metrolist.innertubex.**
+          -dontwarn meow.nyx.quackjs.**
+          -keep class kotlinx.serialization.** { *; }
+          -keepattributes *Annotation*, InnerClasses, Signature, Exceptions, EnclosingMethod
+          EOF
+
+      - name: Setup Android signing
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+        run: |
+          cd src-tauri/gen/android
+          umask 077
+          printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS" > keystore.properties
+          printf 'storePassword=%s\n' "$ANDROID_STORE_PASSWORD" >> keystore.properties
+          printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD" >> keystore.properties
+          printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/shubhu-release.keystore"
+          printf 'storeFile=%s\n' "$RUNNER_TEMP/shubhu-release.keystore" >> keystore.properties
           cat >> app/build.gradle.kts <<'EOF'
 
           android {
@@ -262,16 +364,6 @@ jobs:
               }
           }
           EOF
-          cat >> app/proguard-rules.pro <<'EOF'
-
-          # InnerTubeX stream extraction + QuickJS player program + kotlinx.serialization
-          -keep class com.metrolist.innertubex.** { *; }
-          -keep class meow.nyx.quackjs.** { *; }
-          -dontwarn com.metrolist.innertubex.**
-          -dontwarn meow.nyx.quackjs.**
-          -keep class kotlinx.serialization.** { *; }
-          -keepattributes *Annotation*, InnerClasses, Signature, Exceptions, EnclosingMethod
-          EOF
 
       - name: Build APK (release, signed)
         run: |
@@ -281,38 +373,54 @@ jobs:
           (cd src-tauri/gen/android && timeout 240 ./gradlew -q shubhuKgpDiag --no-configuration-cache 2>&1 | grep -E "SHUBHU_KGP|What went wrong|Could not|error|Exception|FAILED" | head -8 || true)
           npm run tauri -- android build --apk --target aarch64 armv7
 
+      - name: Verify APK identity and signature
+        shell: bash
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          keystore="$RUNNER_TEMP/shubhu-release.keystore"
+          keystore_sha="$(
+            keytool -exportcert \
+              -alias "$ANDROID_KEY_ALIAS" \
+              -keystore "$keystore" \
+              -storepass:env ANDROID_STORE_PASSWORD 2>/dev/null \
+              | sha256sum | awk '{print tolower($1)}'
+          )"
+          if [[ ! "$keystore_sha" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not compute the release keystore certificate fingerprint."
+            exit 1
+          fi
+          shopt -s globstar nullglob
+          apks=(src-tauri/gen/android/app/build/outputs/apk/**/*.apk)
+          (( ${#apks[@]} > 0 ))
+          for apk in "${apks[@]}"; do
+            "$build_tools/apksigner" verify "$apk"
+            certs="$("$build_tools/apksigner" verify --print-certs "$apk")"
+            signer_count="$(grep -c 'certificate SHA-256 digest:' <<< "$certs" || true)"
+            if [[ "$signer_count" -ne 1 ]]; then
+              echo "::error::Expected exactly one APK signer for $(basename "$apk"), found $signer_count."
+              exit 1
+            fi
+            apk_sha="$(awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}' <<< "$certs")"
+            if [[ "$apk_sha" != "$keystore_sha" ]]; then
+              echo "::error::APK signer certificate does not match the configured release keystore for $(basename "$apk")."
+              exit 1
+            fi
+            badging="$("$build_tools/aapt" dump badging "$apk")"
+            grep -Fq "package: name='com.shubhu.music'" <<< "$badging"
+            grep -Fxq "application-label:'Shubhu'" <<< "$badging"
+            manifest="$("$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml)"
+            grep -Fq "com.shubhu.music.ShubhuPlaybackService" <<< "$manifest"
+            grep -Fq "com.shubhu.music.ShubhuDownloadService" <<< "$manifest"
+            grep -Fq "com.shubhu.music.DownloadNotificationDismissReceiver" <<< "$manifest"
+            echo "Verified Shubhu production package, label, services and signature for $(basename "$apk")"
+            echo "Release certificate SHA-256: $apk_sha"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: Shubhu-Android-APK
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-
-  windows-exe:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
-
-      - name: Install Tauri CLI
-        run: npm ci
-
-      - name: Build Windows app
-        run: npm run tauri -- build
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Shubhu-Windows
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error

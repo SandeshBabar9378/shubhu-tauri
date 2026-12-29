@@ -25,6 +25,7 @@ interface MobilePlaylistViewProps {
   error: string | null;
   isSaved: boolean;
   isTestPlaylist: boolean;
+  offline?: boolean;
   notice?: string | null;
   onBack: () => void;
   onToggleSave: () => void;
@@ -39,6 +40,7 @@ export function MobilePlaylistView({
   error,
   isSaved,
   isTestPlaylist,
+  offline = false,
   notice,
   onBack,
   onToggleSave,
@@ -64,6 +66,7 @@ export function MobilePlaylistView({
       title={playlist?.title ?? "Playlist"}
       artwork={artwork}
       tracks={tracks}
+      offline={offline}
       loading={loading}
       loadingText="Loading playlist…"
       error={error}
@@ -74,8 +77,8 @@ export function MobilePlaylistView({
       emptyTitle="This playlist has no tracks"
       onBack={onBack}
       playlistId={playlist?.isOwner && !isTestPlaylist ? playlist.id : undefined}
-      menuItems={menuItems}
-      secondaryAction={{
+      menuItems={offline ? [] : menuItems}
+      secondaryAction={offline ? undefined : {
         active: isSaved,
         activeIcon: <Check aria-hidden="true" />,
         inactiveIcon: <Plus aria-hidden="true" />,
@@ -83,7 +86,7 @@ export function MobilePlaylistView({
         inactiveLabel: "Save to library",
         onClick: onToggleSave,
       }}
-      downloadGroup={playlist ? { kind: "playlist", id: `playlist:${playlist.id}`, title: playlist.title, artworkUrl: playlist.thumbnail, author: playlist.author } : undefined}
+      downloadGroup={!offline && playlist ? { kind: "playlist", id: `playlist:${playlist.id}`, title: playlist.title, artworkUrl: playlist.thumbnail, author: playlist.author } : undefined}
       resetKey={playlist?.id}
     />
   );

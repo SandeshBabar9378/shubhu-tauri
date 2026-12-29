@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronDown,
@@ -16,6 +16,7 @@ import {
   Headphones,
   Volume2,
   AudioLines,
+  MoveHorizontal,
   Radio,
   RefreshCw,
   Sun,
@@ -62,6 +63,8 @@ declare global {
     };
   }
 }
+import { DownloadSettings } from "@/components/DownloadSettings";
+import { AiAssistantSettings } from "@/components/settings/AiAssistantSettings";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeId } from "@/context/ThemeContext";
 import {
@@ -78,6 +81,7 @@ import {
 } from "@/hooks/useSwipeDirection";
 import { useHomeMode } from "@/hooks/useHomeMode";
 import { useFeedbackSound } from "@/hooks/useFeedbackSound";
+import { useMiniPlayerSwipePreference } from "@/hooks/useMiniPlayerSwipePreference";
 import {
   downloadLocationLabel,
   refreshDownloadPermission,
@@ -145,6 +149,7 @@ const NAV: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "playback", label: "Playback", icon: AudioLines },
   { id: "local-music", label: "Local Music", icon: Smartphone },
   { id: "data", label: "Data usage", icon: Gauge },
+  { id: "ai-assistant", label: "AI Assistant", icon: Sparkles },
   { id: "profile", label: "Your profile", icon: Sparkles },
 ];
 
@@ -153,6 +158,7 @@ const OG_NAV: typeof NAV = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "playback", label: "Playback", icon: AudioLines },
   { id: "data", label: "Data", icon: Gauge },
+  { id: "ai-assistant", label: "AI Assistant", icon: Sparkles },
   { id: "profile", label: "Profile", icon: User },
 ];
 
@@ -743,12 +749,14 @@ function SwipeActionPicker({
 /** Compact label + switch row used by the OG Settings skeleton. */
 function OgToggleRow({
   label,
+  description,
   enabled,
   onToggle,
   pulseKey,
   dataSetting,
 }: {
   label: string;
+  description?: string;
   enabled: boolean;
   onToggle: () => void;
   /** Change this number to replay the squash animation on the switch. */
@@ -756,15 +764,22 @@ function OgToggleRow({
   /** Optional hook for settings selectors/tests. */
   dataSetting?: string;
 }) {
+  const descriptionId = useId();
   return (
     <div className="shubhu-og-set-row">
-      <span className="shubhu-og-set-label">{label}</span>
+      {description ? (
+        <span className="min-w-0">
+          <span className="shubhu-og-set-label block">{label}</span>
+          <span id={descriptionId} className="shubhu-og-set-muted mt-1 block text-left">{description}</span>
+        </span>
+      ) : <span className="shubhu-og-set-label">{label}</span>}
       <button
         key={pulseKey}
         type="button"
         role="switch"
         aria-checked={enabled}
         aria-label={label}
+        aria-describedby={description ? descriptionId : undefined}
         data-setting={dataSetting}
         onClick={onToggle}
         className={`shubhu-og-set-switch ${enabled ? "is-on" : ""} ${
@@ -774,6 +789,39 @@ function OgToggleRow({
         <span />
       </button>
     </div>
+  );
+}
+
+function MiniPlayerSwipeSetting({ og = false }: { og?: boolean }) {
+  const { enabled, setEnabled } = useMiniPlayerSwipePreference();
+  const descriptionId = useId();
+  const label = "Mini player swipe gestures";
+  const description = "Swipe left or right to change tracks.";
+  const toggle = () => setEnabled(!enabled);
+
+  if (og) return <OgToggleRow label={label} description={description} enabled={enabled} onToggle={toggle} />;
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      aria-label={label}
+      aria-describedby={descriptionId}
+      onClick={toggle}
+      className="mt-3 flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-neutral-800/80 bg-neutral-950/40 p-3 text-left transition-all active:scale-[0.99]"
+    >
+      <span aria-hidden="true" className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${enabled ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300" : "border-neutral-800 bg-neutral-900/60 text-neutral-500"}`}>
+        <MoveHorizontal className="h-4 w-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-semibold text-neutral-200">{label}</span>
+        <span id={descriptionId} className="mt-0.5 block text-[11px] leading-snug text-neutral-500">{description}</span>
+      </span>
+      <span aria-hidden="true" className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors ${enabled ? "border-emerald-400 bg-emerald-500/80" : "border-neutral-700 bg-neutral-800"}`}>
+        <span className={`absolute h-4 w-4 rounded-full bg-white shadow transition-transform ${enabled ? "translate-x-[1.15rem]" : "translate-x-1"}`} />
+      </span>
+    </button>
   );
 }
 
@@ -1332,6 +1380,7 @@ export default function SettingsPage() {
                   </div>
                   <TransitionControls onAnnounce={announce} />
                   <div className="shubhu-og-set-rows shubhu-og-set-rows-flat" style={{ marginTop: 12 }}>
+                    <MiniPlayerSwipeSetting og />
                     <div className="shubhu-og-set-row" data-setting="swipe-direction">
                       <span className="shubhu-og-set-label">Left to right</span>
                       <SwipeActionPicker
@@ -1405,6 +1454,17 @@ export default function SettingsPage() {
                         {downloadLocation}
                       </span>
                     </div>
+                    <DownloadSettings />
+                  </div>
+                </section>
+
+                {/* AI Assistant — Gemini provider and custom API key */}
+                <section id="ai-assistant" className="shubhu-og-set-card scroll-mt-[96px]">
+                  <div className="shubhu-og-set-cardhead">
+                    <h2>AI Assistant</h2>
+                  </div>
+                  <div className="shubhu-og-set-rows shubhu-og-set-rows-flat">
+                    <AiAssistantSettings />
                   </div>
                 </section>
 
@@ -1759,6 +1819,7 @@ export default function SettingsPage() {
                 description="Crossfade ya DJ Mix — ek time par sirf ek, chaaho toh dono OFF"
               >
                 <TransitionControls onAnnounce={announce} />
+                <MiniPlayerSwipeSetting />
               </SectionCard>
 
               {/* Data usage / image quality */}
@@ -1892,6 +1953,17 @@ export default function SettingsPage() {
                   <h3 className="text-sm font-medium text-neutral-300">Download location</h3>
                   <p className="mt-1 break-words text-xs text-neutral-500">{downloadLocation}</p>
                 </div>
+                <DownloadSettings />
+              </SectionCard>
+
+              {/* AI Assistant */}
+              <SectionCard
+                id="ai-assistant"
+                icon={<Sparkles className="h-5 w-5" />}
+                title="AI Assistant"
+                description="Gemini provider, custom API key and quotas"
+              >
+                <AiAssistantSettings />
               </SectionCard>
 
               {/* Your Profile */}

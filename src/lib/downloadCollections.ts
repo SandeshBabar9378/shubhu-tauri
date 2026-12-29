@@ -40,6 +40,19 @@ export function collectionMetaToTrack(meta: DownloadCollectionTrackMeta): Track 
   };
 }
 
+/** IndexedDB audio keys are the source of truth for availability. */
+export function selectCollectionTracks(
+  collection: DownloadCollectionRecord | undefined,
+  availableIds?: ReadonlySet<string>,
+): Track[] {
+  if (!collection) return [];
+  const metadata = new Map(collection.trackMetas.map(meta => [meta.id, meta]));
+  return collection.trackIds.flatMap(id => {
+    const meta = metadata.get(id);
+    return meta && !collection.excludedTrackIds?.includes(id) && (!availableIds || availableIds.has(id)) ? [collectionMetaToTrack(meta)] : [];
+  });
+}
+
 function trackToMeta(track: Track, index?: number): DownloadCollectionTrackMeta {
   return {
     id: track.id,
@@ -153,7 +166,8 @@ function buildLegacyCollections(records: DownloadRecordMeta[]): DownloadCollecti
   const standalone: DownloadRecordMeta[] = [];
 
   for (const record of records) {
-    const key = legacyGroupKey(record);
+    const rawKey = legacyGroupKey(record);
+    const key = rawKey === "playlist:liked-songs" ? "playlist:liked" : rawKey;
     if (!key) {
       standalone.push(record);
       continue;
@@ -204,6 +218,8 @@ class DownloadCollectionStore {
   private listeners = new Set<() => void>();
   private hydrated = false;
   private hydratePromise: Promise<void> | null = null;
+  private artworkRequests = new Map<string, string>();
+  private writes: Promise<void> = Promise.resolve();
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -235,11 +251,12 @@ class DownloadCollectionStore {
     for (const collection of changed) {
       this.collections.set(collection.id, cloneCollection(collection));
     }
-    try {
+    this.writes = this.writes.then(async () => {
       for (const collection of changed) await collectionStorage.save(collection);
-    } catch {
+    }).catch(() => {
       // In-memory membership still works for this session if storage is blocked.
-    }
+    });
+    await this.writes;
     this.emit();
   }
 
@@ -262,7 +279,12 @@ class DownloadCollectionStore {
     }
     this.collections.clear();
     for (const collection of stored) {
+      if (collection.id === "playlist:liked-songs") continue;
       this.collections.set(collection.id, cloneCollection(collection));
+    }
+    const oldLiked = stored.find(collection => collection.id === "playlist:liked-songs");
+    if (oldLiked && !this.collections.has("playlist:liked")) {
+      await this.persist([{ ...cloneCollection(oldLiked), id: "playlist:liked" }]);
     }
     if (!this.collections.has(DOWNLOADED_SONGS_COLLECTION_ID)) {
       this.collections.set(DOWNLOADED_SONGS_COLLECTION_ID, makeSongsCollection(Date.now()));
@@ -314,33 +336,50 @@ class DownloadCollectionStore {
   }
 
   /** Register/replace the ordered source manifest for an album or playlist. */
-  async registerGroup(group: DownloadGroupInfo, tracks: Track[]): Promise<void> {
+  async registerGroup(group: DownloadGroupInfo, tracks: Track[], partial = false, restoreExcluded = false): Promise<void> {
     if (!this.hydrated) await this.hydrate();
     const now = Date.now();
-    const metas = tracks.map((track, index) =>
+    let metas = tracks.map((track, index) =>
       trackToMeta(track, typeof group.index === "number" ? group.index + index : index),
     );
     const existing = this.collections.get(group.id);
+    if (existing && metas.length < existing.trackMetas.length && (group.total && group.total > metas.length || typeof navigator !== "undefined" && navigator.onLine === false)) {
+      metas = existing.trackMetas.map(meta => metas.find(m => m.id === meta.id) ?? meta);
+    }
+    if (partial && existing?.sourceManifest && tracks.every(track => existing.trackIds.includes(track.id)) && (!restoreExcluded || !tracks.some(track => existing.excludedTrackIds?.includes(track.id)))) {
+      if (existing.artworkUrl && !existing.artworkBlob) void this.cacheArtwork(group.id, existing.artworkUrl);
+      return;
+    }
+    if (partial && existing) {
+      for (const meta of metas) {
+        if (!existing.trackIds.includes(meta.id)) meta.groupIndex = undefined;
+      }
+    }
+    const artworkUrl = group.artworkUrl || existing?.artworkUrl || metas[0]?.coverUrl;
+    const kind = group.id.startsWith("mix:") ? "mix" : group.kind;
     const next: DownloadCollectionRecord = existing
       ? {
           ...cloneCollection(existing),
-          kind: group.kind,
+          kind,
           name: group.title || existing.name,
-          artworkUrl: group.artworkUrl || existing.artworkUrl || metas[0]?.coverUrl,
+          artworkUrl,
+          artworkBlob: artworkUrl === existing.artworkUrl ? existing.artworkBlob : undefined,
+          sourceManifest: existing.sourceManifest || !partial,
           author: group.author ?? existing.author,
           description: group.description ?? existing.description,
-          trackIds: uniqueIds(metas.map((meta) => meta.id)),
-          trackMetas: mergeOrderedMetas(existing.trackMetas, metas),
+          trackIds: uniqueIds([...(partial ? existing.trackIds : []), ...metas.map((meta) => meta.id)]),
+          trackMetas: partial ? metas.reduce(upsertMeta, existing.trackMetas) : mergeOrderedMetas(existing.trackMetas, metas),
           excludedTrackIds: (existing.excludedTrackIds ?? []).filter(
-            (id) => !metas.some((meta) => meta.id === id),
+            (id) => !restoreExcluded || !metas.some((meta) => meta.id === id),
           ),
           updatedAt: now,
         }
       : {
           id: group.id,
-          kind: group.kind,
+          kind,
           name: group.title || "Downloaded collection",
-          artworkUrl: group.artworkUrl || metas[0]?.coverUrl,
+          artworkUrl,
+          sourceManifest: !partial,
           author: group.author,
           description: group.description,
           trackIds: uniqueIds(metas.map((meta) => meta.id)),
@@ -348,7 +387,34 @@ class DownloadCollectionStore {
           createdAt: now,
           updatedAt: now,
         };
-    await this.persist([next]);
+    const changed = !existing || JSON.stringify({ ...next, updatedAt: 0 }) !== JSON.stringify({ ...existing, updatedAt: 0 });
+    if (changed) await this.persist([next]);
+    if (artworkUrl && !next.artworkBlob) void this.cacheArtwork(group.id, artworkUrl);
+  }
+
+  private async cacheArtwork(id: string, url: string): Promise<void> {
+    if (this.artworkRequests.get(id) === url) return;
+    this.artworkRequests.set(id, url);
+    try {
+      let response: Response;
+      try {
+        response = await fetch(url);
+      } catch (error) {
+        if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window) || !/^https?:\/\//.test(url)) throw error;
+        const { fetch: nativeFetch } = await import("@tauri-apps/plugin-http");
+        response = await nativeFetch(url);
+      }
+      if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) return;
+      const blob = await response.blob();
+      const current = this.collections.get(id);
+      if (current?.artworkUrl === url && blob.size > 0 && blob.size <= 4 * 1024 * 1024) {
+        await this.persist([{ ...current, artworkBlob: blob }]);
+      }
+    } catch {
+      // The app's bundled fallback remains usable if the image host is unavailable.
+    } finally {
+      if (this.artworkRequests.get(id) === url) this.artworkRequests.delete(id);
+    }
   }
 
   /** Add one completed file to its source collection (or Downloaded Songs). */
@@ -358,8 +424,11 @@ class DownloadCollectionStore {
     const hasGroup = Boolean(
       record.groupId && record.groupKind && record.groupTitle,
     );
-    const targetId = hasGroup ? (record.groupId as string) : DOWNLOADED_SONGS_COLLECTION_ID;
+    const targetId = hasGroup ? (record.groupId === "playlist:liked-songs" ? "playlist:liked" : record.groupId as string) : DOWNLOADED_SONGS_COLLECTION_ID;
     const existing = this.collections.get(targetId);
+    // A transfer can finish after the online playlist has removed that song.
+    // Its stored bytes remain in Downloads without resurrecting membership.
+    if (existing?.sourceManifest && !existing.trackIds.includes(meta.id)) return;
     const now = Date.now();
     const kind: DownloadCollectionKind = hasGroup
       ? record.groupKind === "playlist"
@@ -438,15 +507,28 @@ class DownloadCollectionStore {
     });
   }
 
+  /** Remove offline ownership without changing original collection membership. */
+  async releaseCollection(collectionId: string, ids: string[]): Promise<string[]> {
+    await this.hydrate();
+    const collection = this.collections.get(collectionId);
+    if (!collection) return [];
+    const next = cloneCollection(collection);
+    next.excludedTrackIds = uniqueIds([...(next.excludedTrackIds ?? []), ...ids]);
+    next.updatedAt = Date.now();
+    await this.persist([next]);
+    return ids.filter(id => ![...this.collections.values()].some(c => c.id !== collectionId && c.trackIds.includes(id) && !c.excludedTrackIds?.includes(id)));
+  }
+
   /** Permanent-delete cleanup: called only after the audio Blob is removed. */
   async purgeTrack(trackId: string): Promise<void> {
     if (!this.hydrated) await this.hydrate();
     const changed: DownloadCollectionRecord[] = [];
     for (const collection of this.collections.values()) {
+      if (collection.sourceManifest) continue;
       if (!collection.trackIds.includes(trackId)) continue;
       const next = cloneCollection(collection);
-      next.trackIds = next.trackIds.filter((id) => id !== trackId);
-      next.trackMetas = next.trackMetas.filter((meta) => meta.id !== trackId);
+      if (next.kind === "songs") { next.trackIds = next.trackIds.filter(id => id !== trackId); next.trackMetas = next.trackMetas.filter(meta => meta.id !== trackId); }
+      next.excludedTrackIds = uniqueIds([...(next.excludedTrackIds ?? []), trackId]);
       next.updatedAt = Date.now();
       changed.push(next);
     }
@@ -455,8 +537,10 @@ class DownloadCollectionStore {
 
   async clear(): Promise<void> {
     this.collections.clear();
+    this.artworkRequests.clear();
     try {
-      await collectionStorage.clear();
+      this.writes = this.writes.then(() => collectionStorage.clear()).catch(() => {});
+      await this.writes;
     } catch {
       // Sign-out already clears audio; a blocked registry is harmless.
     }

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { MoreVertical, Play } from "lucide-react";
+import { ArrowDownToLine, MoreVertical, Play } from "lucide-react";
 import { Playlist } from "@/lib/types";
 import { PlaylistCollage } from "./PlaylistCollage";
 
@@ -22,13 +22,20 @@ interface PlaylistCardProps {
   libraryId?: string;
   /** Shows the pin marker when the card is pinned to the top of the Library. */
   pinned?: boolean;
+  downloaded?: boolean;
   /** Adds the grab/dashed affordance while Library reorder mode is active. */
   reorderMode?: boolean;
   /** Library cards: the ⋯ control (desktop) opens the card menu here. */
   onMenu?: (x: number, y: number) => void;
 }
 
-export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className = "", compact = false, badge, note, libraryId, pinned = false, reorderMode = false, onMenu }: PlaylistCardProps) {
+export function LibraryDownloadMark() {
+  return <span aria-label="Available offline" role="img" className="pointer-events-none absolute right-1.5 top-1.5 z-20 rounded-full bg-black/75 p-1 text-emerald-300">
+    <ArrowDownToLine className="h-3 w-3" aria-hidden="true" />
+  </span>;
+}
+
+export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className = "", compact = false, badge, note, libraryId, pinned = false, downloaded = false, reorderMode = false, onMenu }: PlaylistCardProps) {
   const getPlaylistTrackCount = (playlistId: string): number => {
     if (typeof window === "undefined") return playlist.tracks?.length ?? playlist.trackCount ?? 0;
     try {
@@ -46,7 +53,7 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
     }
   };
 
-  const trackCount = getPlaylistTrackCount(playlist.id);
+  const trackCount = playlist.id.includes(":") && downloaded ? playlist.trackCount ?? 0 : getPlaylistTrackCount(playlist.id);
 
   return (
     <div
@@ -63,6 +70,7 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
           fallbackCoverUrl={playlist.coverUrl}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
         />
+        {downloaded && <LibraryDownloadMark />}
 
         {badge && (
           <span className="absolute left-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white backdrop-blur-sm">
@@ -90,7 +98,7 @@ export function PlaylistCard({ playlist, onClick, onPlay, variant = 0, className
               const rect = event.currentTarget.getBoundingClientRect();
               onMenu(rect.left, rect.bottom + 6);
             }}
-            className="absolute right-0.5 top-0.5 z-10 hidden h-11 w-11 items-center justify-center rounded-full text-white transition-colors hover:bg-black/60 focus-visible:bg-black/60 sm:flex"
+            className={`absolute ${downloaded ? "right-5" : "right-0.5"} top-0.5 z-10 hidden h-11 w-11 items-center justify-center rounded-full text-white transition-colors hover:bg-black/60 focus-visible:bg-black/60 sm:flex`}
           >
             <MoreVertical className="h-4 w-4" />
           </button>

@@ -1,7 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import Link from "@/lib/appRouter";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
+import Link, { useRouter } from "@/lib/appRouter";
+import { OfflineCollection, useCollectionManifest } from "@/components/OfflineCollection";
+import { CollectionDownloadButton } from "@/components/DownloadIndicator";
+import { useConnectivity } from "@/lib/connectivity";
+import { AppShellContext } from "@/context/AppShellContext";
 import {
   Check,
   GripVertical,
@@ -62,6 +66,9 @@ function toTrack(item: SharedTrack): Track {
 }
 
 export function ShareLinkView({ token }: { token: string }) {
+  const { isOffline } = useConnectivity();
+  const router = useRouter();
+  const shell = useContext(AppShellContext);
   const { user, playTrack, refreshLibrary } = usePlayer();
   const [data, setData] = useState<SharedLinkData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -139,10 +146,11 @@ export function ShareLinkView({ token }: { token: string }) {
   }, [markRemoved, token, user?.id]);
 
   useEffect(() => {
+    if (isOffline) return;
     queueMicrotask(() => void load());
     const interval = window.setInterval(() => void load(), 30_000);
     return () => window.clearInterval(interval);
-  }, [load]);
+  }, [load, isOffline]);
 
   useEffect(() => {
     if (!popupOpen) return;
@@ -240,6 +248,9 @@ export function ShareLinkView({ token }: { token: string }) {
 
   const tracks = data?.tracks ?? [];
   const queue = tracks.map(toTrack);
+  const group = { kind: "playlist" as const, id: `shared:${token}`, title: data?.name ?? "Shared playlist", author: data?.ownerName };
+  useCollectionManifest(group, queue, !isOffline && Boolean(data?.token === token));
+  if (isOffline) return <OfflineCollection id={group.id} onBack={shell?.detailBack ?? (() => router.push("/"))} />;
 
   if (loading) {
     return (
@@ -303,6 +314,7 @@ export function ShareLinkView({ token }: { token: string }) {
           </div>
         </div>
 
+        <CollectionDownloadButton tracks={queue} group={group} className="mt-3 flex h-11 w-11 items-center justify-center rounded-full border border-white/10" />
         {data.canEdit ? (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <button

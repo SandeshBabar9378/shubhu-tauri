@@ -51,6 +51,7 @@ import {
 } from "@/lib/crossfade";
 import { isValidVideoId } from "@/lib/videoId";
 import { getTrackContentUri, isLocalTrack, isLocalTrackId } from "@/lib/localMusic";
+import { miniSwipeTargets } from "@/lib/miniSwipe";
 import { ensureDownloadPermission } from "@/lib/downloadPermission";
 import { resolveAssetUrl } from "@/lib/offlineRuntime";
 import {
@@ -75,10 +76,12 @@ import {
 } from "@/lib/queuePersistence";
 import {
   getOfflineAudio,
-  removeOfflineAudio,
   clearOfflineAudio,
   listOfflineAudio,
 } from "@/lib/offlineAudio";
+import { audioStorage } from "@/lib/audioStorage";
+import { isConnectivityOffline } from "@/lib/connectivity";
+import { offlineQueueCandidates, type OfflineRepeatMode } from "@/lib/offlineQueue";
 import {
   downloadManager,
   resolveTrackDownloadSource,
@@ -201,6 +204,8 @@ interface ActivityEvent {
 
 /** Options for the single existing playback entry point. */
 interface PlayTrackOptions {
+  localBlob?: Blob;
+  originalOrder?: Track[];
   /** Let Smart Queue append recommendations after playback starts. */
   appendSimilar?: boolean;
   /** The supplied queue is already in the active shuffle order. */
@@ -290,6 +295,7 @@ interface PlayerContextType {
   isMuted: boolean;
   isShuffle: boolean;
   isRepeat: boolean;
+  repeatMode: OfflineRepeatMode;
   isResolving: boolean;
   user: UserProfile | null;
   likedSongIds: Set<string>;
@@ -340,6 +346,8 @@ interface PlayerContextType {
   playShuffledQueue: (tracks: Track[]) => Promise<void>;
   togglePlay: () => void;
   nextTrack: () => void;
+  getMiniSwipeTargets: () => { prev: Track | null; next: Track | null; native?: boolean };
+  commitMiniSwipe: (track: Track, fromId: string, direction: "previous" | "next", native?: boolean) => void;
   prevTrack: () => void;
   seek: (seconds: number) => void;
   setVolume: (vol: number) => void;
@@ -392,10 +400,13 @@ interface PlayerContextType {
   downloadTestPlaylist: Playlist;
   downloadTestPlaylistVisible: boolean;
   hideDownloadTestPlaylist: () => void;
-  downloadTrack: (track: Track, group?: DownloadGroupInfo) => Promise<AuthResult>;
+  downloadTrack: (track: Track, group?: DownloadGroupInfo, manifest?: Track[]) => Promise<AuthResult>;
   downloadTracks: (tracks: Track[], group?: DownloadGroupInfo) => Promise<EnqueueResult>;
   retryDownload: (id: string) => boolean;
+  /** Retries a set of eligible ids after one permission check (Retry All / notification). */
+  retryDownloads: (ids: string[]) => number;
   cancelDownload: (id: string) => boolean;
+  deleteCollectionDownloads: (groupId: string) => Promise<void>;
   clearFinishedDownloads: () => void;
   /** Removes the song from one collection only; stored audio is kept. */
   removeTrackFromDownloadCollection: (collectionId: string, trackId: string) => Promise<void>;
@@ -466,6 +477,8 @@ const LIBRARY_CACHE_KEYS = [
   "shubhu_followed_artists",
   "recentlyPlayed",
   "shubhu_downloads",
+  "shubhu_collection_pending",
+  "shubhu_download_queue_v2",
 ];
 function clearLibraryCaches() {
   LIBRARY_CACHE_KEYS.forEach((key) => lsSet(key, "[]"));
@@ -476,7 +489,6 @@ const REFRESH_MIN_GAP_MS = 4000;
 const REFRESH_INTERVAL_MS = 45_000;
 const RECENT_KEEP = 6;
 // Don't prune a just-saved local download before the server list has caught up.
-const DOWNLOAD_PRUNE_GRACE_MS = 2 * 60_000;
 
 // How often the time tracker polls the engine. 250 ms keeps the progress bar
 // smooth; set NEXT_PUBLIC_PLAYBACK_TICK_MS=500 to halve the work without
@@ -536,6 +548,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [isMuted, setIsMuted] = useState(false);
   const [isShuffle, setIsShuffle] = useState(false);
   const [isRepeat, setIsRepeat] = useState(false);
+  const [repeatAll, setRepeatAll] = useState(false);
   const [isResolving, setIsResolving] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [videoMode, setVideoModeState] = useState(false);
@@ -680,13 +693,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     () => downloadManager.getSnapshot().records,
   );
   const displayDownloads = React.useMemo(() => {
-    const durations = new Map(downloadRecords.filter(row => row.durationMeasured).map(row => [row.id, row.duration]));
+    const records = new Map(downloadRecords.map(row => [row.id, row]));
     let changed = false;
     const tracks = downloads.map(track => {
-      const duration = durations.get(track.id);
-      if (duration === undefined || duration === track.duration) return track;
+      const record = records.get(track.id);
+      const duration = record?.durationMeasured ? record.duration ?? track.duration : track.duration;
+      if (duration === track.duration && !record?.localArtwork) return track;
       changed = true;
-      return { ...track, duration };
+      return { ...track, duration, localArtwork: record?.localArtwork };
     });
     return changed ? tracks : downloads;
   }, [downloads, downloadRecords]);
@@ -787,6 +801,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const ytRealRef = useRef<YTPlayerInstance | null>(null);
   const nativeEngineRef = useRef<NativeAudioEngine | null>(null);
+  const [nativeSwipe, setNativeSwipe] = useState<{ from?: string; prev?: string; next?: string } | null>(null);
   const nativeDownloadIdRef = useRef<string | null>(null);
   /** Let native notification / headset next-prev call the live queue handlers. */
   const nativeNextRef = useRef<() => void>(() => {});
@@ -1257,6 +1272,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const snapshot = downloadManager.getSnapshot();
       setDownloadJobs(snapshot.jobs);
       setDownloadRecords(snapshot.records);
+      const ids = new Set(snapshot.records.filter(record => record.playable !== false).map(record => record.id));
+      if (ids.size !== offlineIdsRef.current.size || [...ids].some(id => !offlineIdsRef.current.has(id))) {
+        offlineIdsRef.current = ids;
+        setOfflineIds(ids);
+      }
       setDownloadBatches(snapshot.batches);
       setDownloadOnline(snapshot.online);
       const progress: Record<string, number> = {};
@@ -1268,7 +1288,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setDownloadProgress(progress);
     });
     void downloadManager.hydrate();
-    return unsubscribe;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void downloadManager.refreshFromStorage();
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      unsubscribe();
+    };
   }, []);
 
   // Mirror the collection registry. It only stores ordered references, never
@@ -1294,6 +1321,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // owns the account's Downloads list and the local id set used by playback.
   useEffect(() => {
     const handleCompleted = async (record: DownloadCompletedRecord) => {
+      badLocalIds.current.delete(record.id);
       const existing = downloadsRef.current.find((track) => track.id === record.id);
       const track: Track = existing
         ? {
@@ -1316,7 +1344,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       offlineIdsRef.current = new Set(offlineIdsRef.current).add(track.id);
       setOfflineIds(new Set(offlineIdsRef.current));
       // Collection membership is a reference only; the Blob stays in audioStorage.
-      void downloadCollections.addCompleted(record);
+      await downloadCollections.addCompleted(record);
+      const collection = downloadCollections.getSnapshot().find(c => c.id === record.groupId);
+      if (collection && !isDownloadTestTrackId(record.id) && collection.kind !== "songs") {
+        const rawId = collection.id.slice(collection.id.indexOf(":") + 1);
+        const id = collection.id.startsWith("mix:") ? collection.id : rawId;
+        const entry = { id, title: collection.name, author: collection.author || "", thumbnail: collection.artworkUrl || track.coverUrl, trackCount: collection.trackIds.length, episodeCount: collection.trackIds.length };
+        if (!collection.id.startsWith("playlist:fixed:") && collection.id !== "playlist:liked" && collection.id !== "playlist:liked-songs" && !playlistsRef.current.some(p => p.id === id)) {
+          const key = collection.kind === "album" ? "savedAlbums" : collection.kind === "podcast" ? "savedPodcasts" : "savedPlaylists";
+          const stored = lsGetJSON<typeof entry[]>(key, []);
+          if (!stored.some(p => p.id === id)) {
+            const updated = [...stored, entry];
+            lsSet(key, JSON.stringify(updated));
+            if (collection.kind === "album") setSavedAlbums(updated);
+            else if (collection.kind === "podcast") setSavedPodcasts(updated);
+            else setSavedPlaylists(updated);
+            const action = collection.kind === "album" ? "save_album" : collection.kind === "podcast" ? "save_podcast" : "save_playlist";
+            const field = collection.kind === "album" ? "savedAlbum" : collection.kind === "podcast" ? "savedPodcast" : "savedPlaylist";
+            const update = { action, [field]: entry };
+            const pending = lsGetJSON<Record<string, unknown>[]>("shubhu_collection_pending", []);
+            lsSet("shubhu_collection_pending", JSON.stringify([...pending, update]));
+            if (await postLibraryRef.current(update)) {
+              const latest = lsGetJSON<Record<string, unknown>[]>("shubhu_collection_pending", []);
+              lsSet("shubhu_collection_pending", JSON.stringify(latest.filter(x=>JSON.stringify(x)!==JSON.stringify(update))));
+            }
+          }
+        }
+      }
 
       // Temporary test fixtures stay on this device only. They must never
       // enter the account's synced Downloads library.
@@ -1365,11 +1419,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (track) await postLibraryRef.current({ action: "remove_download", trackId: id });
     };
 
+    const offGroupCancelled=downloadManager.onGroupCancelled((groupId,ids)=>{void downloadCollections.releaseCollection(groupId,ids)});
     const offCompleted = downloadManager.onCompleted(handleCompleted);
     const offRemoved = downloadManager.onRemoved(handleRemoved);
     return () => {
       offCompleted();
       offRemoved();
+      offGroupCancelled();
     };
   }, []);
 
@@ -1573,6 +1629,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // been uploaded; if the upload fails, keep the local copy and retry later.
       if (!(await importLocalOnce(userId))) return;
       await flushPendingDownloads();
+      const collections = lsGetJSON<Record<string, unknown>[]>("shubhu_collection_pending", []);
+      for (const update of collections) { if (!(await postLibrary(update))) return; }
+      if (collections.length) { const latest = lsGetJSON<Record<string,unknown>[]>("shubhu_collection_pending", []); lsSet("shubhu_collection_pending",JSON.stringify(latest.filter(v=>!collections.some(c=>JSON.stringify(c)===JSON.stringify(v))))); }
 
       const seq = ++refreshSeqRef.current;
       const res = await fetch(`/api/library?userId=${encodeURIComponent(userId)}`, { cache: "no-store" });
@@ -1612,6 +1671,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const json = JSON.stringify(data.likedSongs);
       if (lsSetIfChanged("likedSongs", json)) notifyHome = true;
       lsSetIfChanged("shubhu_liked_songs", json);
+      void downloadCollections.registerGroup({ kind: "playlist", id: "playlist:liked", title: "Liked Songs" }, data.likedSongs);
     }
 
     if (data.playlists) {
@@ -1620,6 +1680,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const json = JSON.stringify(next);
       lsSetIfChanged("shubhu_playlists", json);
       lsSetIfChanged("playlists", json);
+      for (const playlist of next) {
+        if (!playlist.tracks || (playlist.trackCount ?? 0) > playlist.tracks.length) continue;
+        void downloadCollections.registerGroup({
+          kind: "playlist", id: `playlist:${playlist.id}`, title: playlist.name,
+          artworkUrl: playlist.coverUrl, author: user?.username, description: playlist.description,
+        }, playlist.tracks);
+      }
     }
 
     if (data.recentlyPlayed && pendingWritesRef.current === 0) {
@@ -1632,6 +1699,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (data.sharedWithMe) {
       const next = data.sharedWithMe;
       setSharedWithMe((prev) => (same(prev, next) ? prev : next));
+      for (const playlist of next) {
+        if (playlist.trackCount > playlist.tracks.length) continue;
+        const id = playlist.kind === "reference" && playlist.shareToken ? `shared:${playlist.shareToken}` : `playlist:${playlist.id}`;
+        void downloadCollections.registerGroup({
+          kind: "playlist", id, title: playlist.name, artworkUrl: playlist.coverUrl, author: playlist.ownerName,
+        }, playlist.tracks);
+      }
     }
 
     if (data.savedPlaylists) {
@@ -1663,26 +1737,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setDownloads((prev) => (same(prev, next) ? prev : next));
       lsSetIfChanged("shubhu_downloads", JSON.stringify(next));
 
-      // A song removed from Downloads on another device: free its audio here.
-      const keep = new Set(next.map((t) => t.id));
-      const pending = new Set(lsGetJSON<Track[]>("shubhu_download_pending", []).map((t) => t.id));
-      listOfflineAudio()
-        .then(async (rows) => {
-          const stale = rows.filter(
-            (r) =>
-              !isDownloadTestTrackId(r.id) &&
-              !keep.has(r.id) &&
-              !pending.has(r.id) &&
-              Date.now() - r.savedAt > DOWNLOAD_PRUNE_GRACE_MS,
-          );
-          if (stale.length === 0) return;
-          await Promise.all(stale.map((r) => removeOfflineAudio(r.id)));
-          const gone = new Set(stale.map((r) => r.id));
-          offlineIdsRef.current = new Set([...offlineIdsRef.current].filter((id) => !gone.has(id)));
-          setOfflineIds(new Set(offlineIdsRef.current));
-          await downloadManager.refreshFromStorage();
-        })
-        .catch(() => {});
+      // A remote history snapshot does not control ownership of device files.
     }
 
     if (notifyHome && typeof window !== "undefined") window.dispatchEvent(new Event("storage"));
@@ -1720,6 +1775,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // ── 3. Load YouTube IFrame API ─────────────────────────────────────────────
   const isRepeatRef = useRef(isRepeat);
+  const repeatAllRef = useRef(repeatAll);
+  const localQueueRef = useRef(false);
+  const offlineOrderRef = useRef<Track[]>([]);
+  const playRequestRef = useRef(0);
+  const offlineAdvanceRef = useRef<number | null>(null);
+  const offlineEndedRef = useRef<number | null>(null);
+  const badLocalIds = useRef(new Set<string>());
+  const offlineRepeat = (): OfflineRepeatMode => repeatAllRef.current ? "all" : isRepeatRef.current ? "one" : "off";
+
+  useEffect(() => { repeatAllRef.current = repeatAll; }, [repeatAll]);
   const isShuffleRef = useRef(isShuffle);
   const queueRef = useRef(queue);
   const currentIndexRef = useRef(currentIndex);
@@ -1790,7 +1855,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    * iframe is not ready immediately after a reload, so this retries briefly.
    * Nothing is played: the user presses play to resume.
    */
-  const cueRestoredTrack = (track: Track, position: number, attempt = 0) => {
+  const cueRestoredTrack = (track: Track, position: number, attempt = 0, generation = playRequestRef.current, checkedLocal = false) => {
+    if (playRequestRef.current !== generation || isConnectivityOffline() || offlineIdsRef.current.has(track.id) || downloadManager.hasCompleted(track.id)) return;
+    if (!checkedLocal) {
+      void getOfflineAudio(track.id).then(blob => {
+        if (!blob) cueRestoredTrack(track, position, attempt, generation, true);
+      }).catch(() => {});
+      return;
+    }
     const videoId = isValidVideoId(track.youtubeId)
       ? track.youtubeId
       : isValidVideoId(track.id)
@@ -1815,6 +1887,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             autoplay: false,
             title: track.title,
             artist: track.artist,
+            album: track.album,
             artworkUrl: resolveNativeArtworkUrl(track, videoId),
             quality: getActiveAudioQuality(),
           });
@@ -1838,12 +1911,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (attempt >= 40) return; // ~20 s, then playback re-resolves on play
-    setTimeout(() => cueRestoredTrack(track, position, attempt + 1), 500);
+    setTimeout(() => cueRestoredTrack(track, position, attempt + 1, generation, true), 500);
   };
 
   // Helper to find similar tracks from /api/next and local scoring
   const fetchSimilarTracks = async (track: Track, limit = 12): Promise<Track[]> => {
-    if (isLocalTrack(track)) return [];
+    if (isLocalTrack(track) || isConnectivityOffline()) return [];
     const existingIds = new Set(queueRef.current.map((t) => t.id));
     existingIds.add(track.id);
 
@@ -2042,7 +2115,38 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     (track: Track, newQueue?: Track[], options?: PlayTrackOptions) => Promise<void>
   >(async () => {});
 
+  const advanceOffline = async (direction: 1 | -1, automatic: boolean, skipCurrent = false) => {
+    const generation = playRequestRef.current;
+    if (offlineAdvanceRef.current === generation) return;
+    offlineAdvanceRef.current = generation;
+    try {
+      const currentId = currentTrackRef.current?.id;
+      const candidates = offlineQueueCandidates(queueRef.current, currentId, direction, offlineRepeat(), automatic);
+      for (const track of candidates) {
+        if ((skipCurrent && track.id === currentId) || badLocalIds.current.has(track.id)) continue;
+        const blob = isLocalTrack(track) ? null : await getOfflineAudio(track.id).catch(() => null);
+        if (playRequestRef.current !== generation) return;
+        if (!blob && !getTrackContentUri(track)) {
+          if (offlineIdsRef.current.has(track.id)) void downloadManager.refreshFromStorage();
+          continue;
+        }
+        await playTrackRef.current(track, undefined, { appendSimilar: false, context: "continue", localBlob: blob ?? undefined });
+        return;
+      }
+      if (automatic && playRequestRef.current === generation) setIsPlaying(false);
+    } finally {
+      if (offlineAdvanceRef.current === generation) offlineAdvanceRef.current = null;
+    }
+  };
+  const advanceOfflineRef = useRef(advanceOffline);
+  useEffect(() => { advanceOfflineRef.current = advanceOffline; });
+
   const handleSongEnd = async () => {
+    const local = localQueueRef.current || isConnectivityOffline();
+    if (local) {
+      if (offlineEndedRef.current === playRequestRef.current) return;
+      offlineEndedRef.current = playRequestRef.current;
+    }
     // A DJ segment cut also routes here: the famous part is done.
     djSegmentRef.current = null;
     // The track genuinely finished: this is a completion, not a skip.
@@ -2050,7 +2154,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     // In a listening party the room advances as one. This client reports the
     // ending and waits for the committed state; it never picks the next song.
-    if (isJamControlled()) {
+    if (!local && isJamControlled()) {
       const endedTrackId = currentTrackRef.current?.id;
       if (endedTrackId) jamBridge.ended?.(endedTrackId);
       return;
@@ -2066,6 +2170,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       cancelCrossfadeFade();
       setIsPlaying(false);
       setSleepTimerNotice("Sleep timer ended");
+      return;
+    }
+
+    if (local) {
+      if (!nativeEngineRef.current?.ownsLocalQueue() || ytPlayerRef.current !== nativeEngineRef.current) {
+        await advanceOffline(1, true);
+      }
       return;
     }
 
@@ -2235,7 +2346,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 setIsPlaying(false);
               } else if (event.data === 0) {
                 setIsPlaying(false);
-                handleSongEnd();
+                handleSongEndRef.current();
               }
             },
           },
@@ -2298,6 +2409,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onError = () => {
       if (!active()) return;
       setIsPlaying(false);
+      if (localQueueRef.current || isConnectivityOffline()) {
+        const id = currentTrackRef.current?.id;
+        if (id) {
+          badLocalIds.current.add(id);
+          downloadManager.reportUnreadable(id);
+        }
+        void advanceOfflineRef.current(1, true, true);
+      }
       setPlaybackError("This downloaded file can't be played. Remove it and download again.");
     };
     audio.addEventListener("play", onPlay);
@@ -2324,6 +2443,34 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const engine = createNativeAudioEngine({
       onState: (state) => {
         if (ytPlayerRef.current !== engine) return;
+        setNativeSwipe(previous => {
+          if (!state.localQueue) return null;
+          if (previous && previous.from === state.localTrackId &&
+              previous.prev === state.localPreviousId && previous.next === state.localNextId) return previous;
+          return { from: state.localTrackId, prev: state.localPreviousId, next: state.localNextId };
+        });
+        for (const id of state.failedLocalIds ?? []) {
+          badLocalIds.current.add(id);
+          downloadManager.reportUnreadable(id);
+        }
+        if (state.localTrackId && state.localTrackId !== currentTrackRef.current?.id) {
+          const index = queueRef.current.findIndex(track => track.id === state.localTrackId);
+          if (index >= 0) {
+            const track = queueRef.current[index];
+            // Media3's AUTO transition (1) marks a completed item, even when
+            // the WebView only sees the update after returning to foreground.
+            closePlay(state.localTransitionReason === 1 ? "complete" : "skip");
+            currentIndexRef.current = index;
+            currentTrackRef.current = track;
+            nativeDownloadIdRef.current = isLocalTrack(track) ? null : track.id;
+            setCurrentTrack(track);
+            setCurrentIndex(index);
+            setCurrentTime(state.currentTime);
+            setDuration(state.duration || track.duration || 0);
+            playheadRef.current = state.currentTime;
+            startPlayContext(track);
+          }
+        }
         setIsPlaying(state.isPlaying);
         if (Number.isFinite(state.currentTime) && state.currentTime >= 0) {
           if (state.duration > 0) {
@@ -2351,6 +2498,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       },
       onError: (message) => {
         if (ytPlayerRef.current !== engine) return;
+        if (localQueueRef.current || isConnectivityOffline()) {
+          const id = currentTrackRef.current?.id;
+          if (id && !engine.ownsLocalQueue()) {
+            badLocalIds.current.add(id);
+            downloadManager.reportUnreadable(id);
+          }
+          setIsPlaying(false);
+          setPlaybackError(message || "A local file could not be played.");
+          if (!engine.ownsLocalQueue()) void advanceOfflineRef.current(1, true, true);
+          return;
+        }
         // Graceful fallback: if the native stream cannot start (for example a
         // transient network failure or an older APK without the native
         // plugins), keep the song playable through the existing YouTube iframe
@@ -2454,6 +2612,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         autoplay: wasPlaying,
         title: track.title,
         artist: track.artist,
+        album: track.album,
         artworkUrl: resolveNativeArtworkUrl(track, videoId),
         quality: getActiveAudioQuality(),
       });
@@ -2753,6 +2912,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     newQueue?: Track[],
     options?: PlayTrackOptions,
   ) => {
+    const request = ++playRequestRef.current;
+    const offline = isConnectivityOffline();
+    let localOnly = offline || (options?.context === "continue" && localQueueRef.current) ||
+      (options?.appendSimilar === false && (newQueue ?? queueRef.current).length > 0 &&
+        (newQueue ?? queueRef.current).every(item => offlineIdsRef.current.has(item.id) || isLocalTrack(item)));
     // Starting a song always closes live radio first (radio is a separate
     // transport and its history never mixes with song history).
     haltRadioForSong();
@@ -2760,7 +2924,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // device. The local play still runs so the tap feels immediate.
     const mediaStoreTrack = isLocalTrack(track);
     const contentUri = getTrackContentUri(track);
-    if (shouldForwardToJam() && !mediaStoreTrack && !options?.remote && jamBridge.selectTrack) {
+    if (!localOnly && shouldForwardToJam() && !mediaStoreTrack && !options?.remote && jamBridge.selectTrack) {
       jamBridge.selectTrack(track);
     }
     if (mediaStoreTrack && (!contentUri || !nativeEngineRef.current)) {
@@ -2783,9 +2947,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let localBlob: Blob | null = null;
 
     // Prefer real stored bytes. This read works with no network at all.
-    if (localRecord && audioElRef.current && audioPlayerRef.current) {
+    if (!contentUri && (localRecord || localOnly || !downloadManager.isReady())) {
       try {
-        const blob = await getOfflineAudio(track.id);
+        const blob = options?.localBlob ?? await getOfflineAudio(track.id);
+        if (playRequestRef.current !== request) return;
         if (blob) {
           localBlob = blob;
           audioSrc = URL.createObjectURL(blob);
@@ -2795,19 +2960,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         audioSrc = null;
       }
     }
+    if (playRequestRef.current !== request) return;
+    localOnly ||= isConnectivityOffline();
 
     // Bundled test tracks can stream from their local file before download.
-    if (!audioSrc && isTestTrack) {
+    if (!audioSrc && isTestTrack && !localOnly) {
       const source = resolveDownloadSource(track);
       if (source && (typeof navigator === "undefined" || navigator.onLine !== false)) {
         audioSrc = source.url;
       }
     }
 
-    if (!audioSrc && (isTestTrack || localRecord)) {
+    if (!audioSrc && !contentUri && (isTestTrack || localRecord || localOnly)) {
       setIsPlaying(false);
       setPlaybackError(
-        typeof navigator !== "undefined" && navigator.onLine === false
+        localOnly
           ? "You are offline and this song is not downloaded. Reconnect or download it first."
           : "This download is missing or unreadable. Remove it and download again.",
       );
@@ -2823,6 +2990,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     nativeDownloadIdRef.current = null;
+    localQueueRef.current = localOnly;
     setPlaybackError(null);
 
     // Keep richer metadata for the same song. Downloads views can reconstruct a
@@ -2875,6 +3043,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       : null;
 
+    currentTrackRef.current = playbackTrack;
     setCurrentTrack(playbackTrack);
     setCurrentTime(safeStartOffset);
     playheadRef.current = safeStartOffset;
@@ -2885,7 +3054,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       duration: playbackTrack.duration || 0,
     });
 
-    const activeQueue = newQueue ? [...newQueue] : queueRef.current;
+    let activeQueue = newQueue ? [...newQueue] : queueRef.current;
+    if (localOnly) {
+      activeQueue = activeQueue.filter(item => offlineIdsRef.current.has(item.id) || isLocalTrack(item));
+      if (!activeQueue.some(item => item.id === track.id)) activeQueue = [playbackTrack, ...activeQueue];
+      if (newQueue && isShuffleRef.current && !options?.shuffleOrder && !nativeEngineRef.current) {
+        activeQueue = [playbackTrack, ...randomizedQueue(activeQueue.filter(item => item.id !== track.id))];
+      }
+      if (options?.context !== "continue") {
+        const members = new Set(activeQueue.map(item => item.id));
+        offlineOrderRef.current = (options?.originalOrder ?? newQueue ?? activeQueue).filter(item => members.has(item.id));
+      }
+      newQueue = activeQueue;
+    }
     if (newQueue) {
       const idx = newQueue.findIndex((t) => t.id === track.id);
       currentIndexRef.current = idx !== -1 ? idx : 0;
@@ -2916,6 +3097,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // Test fixtures stay isolated from recommendations and repair queues.
     const canUseSmartQueue =
       options?.appendSimilar !== false &&
+      !localOnly &&
       getActiveDataMode() !== "low" &&
       // A Shuffle Play queue stays exactly the randomized playlist; incidental
       // plays must not append Smart Queue recommendations to it.
@@ -2968,7 +3150,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // Downloaded on this device? Play the stored audio, no network needed.
       const audioEl = audioElRef.current;
       const nativeForLocal = nativeEngineRef.current;
-      if (nativeForLocal && (contentUri || (audioSrc && localBlob && !videoModeRef.current))) {
+      if (nativeForLocal && (contentUri || (audioSrc && localBlob && nativeForLocal.supportsLocalBlobs() && (localOnly || !videoModeRef.current)))) {
         // Android shell: downloaded songs also go through ExoPlayer from a
         // local file, so offline playback keeps working in the background and
         // gets the same media notification/lock-screen controls.
@@ -2987,11 +3169,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           autoplay: true,
           title: playbackTrack.title,
           artist: playbackTrack.artist,
+          album: playbackTrack.album,
           artworkUrl: resolveNativeArtworkUrl(playbackTrack, candidateId),
           quality: getActiveAudioQuality(),
           localBlob: localBlob ?? undefined,
           localKey: track.id,
           contentUri: contentUri ?? undefined,
+          localQueue: localOnly ? {
+            selected: track.id,
+            options: { shuffle: isShuffleRef.current && !options?.shuffleOrder, repeat: offlineRepeat(), sleep: sleepAtEndOfSongRef.current },
+            items: activeQueue.map(item => ({
+              id: item.id, title: item.title, artist: item.artist, album: item.album,
+              uri: getTrackContentUri(item) ?? undefined,
+              artworkUri: item.coverUrl.startsWith("content://") ? item.coverUrl : undefined,
+              audio: async () => {
+                const record = await audioStorage.get(item.id);
+                if (!record) return null;
+                const copy = record.publicStorage;
+                return {
+                  blob: record.blob, artwork: record.localArtwork, key: `${item.id}:${record.savedAt}:${record.blob.size}`,
+                  published: copy?.status === "published" && copy.uri && copy.bytes ? { uri: copy.uri, bytes: copy.bytes } : undefined,
+                };
+              },
+            })),
+          } : undefined,
         });
         setIsPlaying(true);
         if (isAutoAdvance) beginFadeIn();
@@ -3040,6 +3241,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             autoplay: true,
             title: playbackTrack.title,
             artist: playbackTrack.artist,
+            album: playbackTrack.album,
             artworkUrl: resolveNativeArtworkUrl(playbackTrack, candidateId),
             quality: getActiveAudioQuality(),
           });
@@ -3070,7 +3272,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         podcastProgressSavedAtRef.current = Date.now();
       } else {
         // Test fixtures never pollute listening history or recommendations.
-        if (!isTestTrack && !mediaStoreTrack && user?.id) {
+        if (!localOnly && !isTestTrack && !mediaStoreTrack && user?.id) {
           void postLibrary({ action: "record_history", track: playbackTrack });
         }
 
@@ -3119,6 +3321,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     await playTrack(shuffled[0], shuffled, {
       appendSimilar: false,
       shuffleOrder: true,
+      originalOrder: tracks,
     });
   };
 
@@ -3199,7 +3402,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               }, 500);
             });
           }
-        } else if (offlineCopy) {
+        } else if (offlineCopy && !(nativeActive && nativeDownloadIdRef.current === currentTrack.id) &&
+          !(player === audioPlayerRef.current && audioObjectUrlRef.current)) {
           // A downloaded song that was restored but is not loaded in any engine.
           void playTrack(currentTrack, undefined, {
             startSeconds: savedPosition > 0 ? savedPosition : playheadRef.current || 0,
@@ -3214,9 +3418,44 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const getMiniSwipeTargets = () => {
+    if (radioStationRef.current || shouldForwardToJam()) return {prev:null,next:null};
+    const q = queueRef.current;
+    const currentId = currentTrackRef.current?.id;
+    const engine = nativeEngineRef.current;
+    if (ytPlayerRef.current === engine && engine?.ownsLocalQueue()) {
+      const neighbors = nativeSwipe?.from === currentId ? nativeSwipe : null;
+      return {
+        native: true,
+        prev: neighbors?.prev ? q.find(track => track.id === neighbors.prev) ?? null : null,
+        next: neighbors?.next ? q.find(track => track.id === neighbors.next) ?? null : null,
+      };
+    }
+    const index = q[currentIndexRef.current]?.id === currentId ? currentIndexRef.current : q.findIndex(track => track.id === currentId);
+    return miniSwipeTargets(q,index,isConnectivityOffline() || localQueueRef.current,new Set(q.filter(t => offlineIdsRef.current.has(t.id) || isLocalTrack(t)).map(t => t.id)),isShuffleRef.current,shuffleQueueRef.current,isRepeat);
+  };
+  const commitMiniSwipe = (track: Track, fromId: string, direction: "previous" | "next", capturedNative = false) => {
+    if (currentTrackRef.current?.id !== fromId || shouldForwardToJam() || radioStationRef.current) return;
+    const engine = nativeEngineRef.current;
+    if (ytPlayerRef.current === engine && engine?.ownsLocalQueue()) {
+      engine.swipeLocalQueue(direction === "next", fromId, track.id);
+      return;
+    }
+    if (capturedNative) return;
+    const index = queueRef.current.findIndex(t=>t.id===track.id);
+    if(index<0 || ((isConnectivityOffline() || localQueueRef.current) && !offlineIdsRef.current.has(track.id) && !isLocalTrack(track))) return;
+    closePlay("skip"); currentIndexRef.current=index;setCurrentIndex(index);
+    void playTrack(queueRef.current[index],undefined,{context:"continue",appendSimilar:false});
+  };
   const nextTrack = async () => {
     // Live radio has no track queue: next is disabled while radio is active.
     if (radioStationRef.current) return;
+    if (localQueueRef.current || isConnectivityOffline()) {
+      if (ytPlayerRef.current === nativeEngineRef.current && nativeEngineRef.current?.stepLocalQueue(true)) return;
+      closePlay("skip");
+      await advanceOffline(1, false);
+      return;
+    }
     // Advancing while a track is open is a skip (the player decides otherwise
     // on a natural end, which routes through handleSongEnd instead).
     if (shouldForwardToJam()) {
@@ -3281,6 +3520,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const prevTrack = () => {
     // Live streams have no previous track; station changes go through radio UI.
     if (radioStationRef.current) return;
+    if (localQueueRef.current || isConnectivityOffline()) {
+      if (ytPlayerRef.current === nativeEngineRef.current && nativeEngineRef.current?.stepLocalQueue(false)) return;
+      closePlay("skip", true);
+      void advanceOffline(-1, false);
+      return;
+    }
     // Going back is both a skip and an explicit negative signal.
     if (shouldForwardToJam()) {
       jamBridge.intent?.({ type: "prev" });
@@ -3414,9 +3659,50 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // The header/player toggle keeps the classic random-next behaviour; only
     // the playlist Shuffle action marks the queue itself as shuffled.
     shuffleQueueRef.current = false;
+    if (localQueueRef.current) {
+      const active = queueRef.current;
+      const current = currentTrackRef.current;
+      const native = ytPlayerRef.current === nativeEngineRef.current ? nativeEngineRef.current : null;
+      let reordered = active;
+      if (!next && offlineOrderRef.current.length) {
+        const activeById = new Map(active.map(track => [track.id, track]));
+        const originalIds = new Set(offlineOrderRef.current.map(track => track.id));
+        reordered = offlineOrderRef.current.flatMap(track => activeById.get(track.id) ?? []);
+        reordered.push(...active.filter(track => !originalIds.has(track.id)));
+        native?.orderLocalQueue(reordered.map(track => track.id));
+      } else if (next && !native?.ownsLocalQueue() && current) {
+        const currentIndex = active.findIndex(track => track.id === current.id);
+        reordered = [...active.slice(0, currentIndex + 1), ...randomizedQueue(active.slice(currentIndex + 1))];
+      }
+      if (reordered !== active) {
+        queueRef.current = reordered;
+        currentIndexRef.current = Math.max(0, reordered.findIndex(track => track.id === current?.id));
+        setQueue(reordered);
+        setCurrentIndex(currentIndexRef.current);
+      }
+    }
     setIsShuffle(next);
   };
-  const toggleRepeat = () => setIsRepeat((v) => !v);
+  const toggleRepeat = () => {
+    if (localQueueRef.current || isConnectivityOffline()) {
+      const current = offlineRepeat();
+      setIsRepeat(current === "off");
+      setRepeatAll(current === "one");
+    } else {
+      setRepeatAll(false);
+      setIsRepeat(v => !v);
+    }
+  };
+
+  useEffect(() => {
+    if (ytPlayerRef.current === nativeEngineRef.current && localQueueRef.current) {
+      nativeEngineRef.current?.setLocalQueueOptions({
+        shuffle: isShuffle && !shuffleQueueRef.current,
+        repeat: repeatAll ? "all" : isRepeat ? "one" : "off",
+        sleep: sleepAtEndOfSong,
+      });
+    }
+  }, [isShuffle, isRepeat, repeatAll, sleepAtEndOfSong]);
 
   // ── Like / Unlike ──────────────────────────────────────────────────────────
   const toggleLike = async (track: Track) => {
@@ -3448,6 +3734,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } catch {}
     }
 
+    if (!isLiked && lsGet("shubhu_auto_download_likes") === "1" && !downloadManager.getSnapshot().jobs.some(j=>j.id===track.id && (j.status==="paused"||j.status==="cancelled"))) {
+      const group: DownloadGroupInfo = { kind: "playlist", id: "playlist:liked", title: "Liked Songs" };
+      void downloadTrack(track, group);
+    }
     // Sync to API (best-effort)
     if (user?.id) {
       try {
@@ -3767,6 +4057,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         batchId: "mobile-only",
       };
     }
+    await downloadManager.hydrate();
+    if (group) { const { confirmBulkDownload } = await import("@/lib/bulkDownloadSummary"); if (!(await confirmBulkDownload(tracks, group, downloadManager.getSnapshot()))) return { added: [], duplicates: [], unavailable: [], batchId: "cancelled" }; }
     // Android 8/9 only: ask for storage permission when a download starts.
     // Android 10+ publishes through MediaStore and never asks here.
     const permission = await ensureDownloadPermission();
@@ -3779,12 +4071,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       };
     }
     if (group) {
-      await downloadCollections.registerGroup(group, tracks);
+      await downloadCollections.registerGroup(group, tracks, false, true);
     }
     return downloadManager.enqueue(tracks, group);
   };
 
-  const downloadTrack = async (track: Track, group?: DownloadGroupInfo): Promise<AuthResult> => {
+  const downloadTrack = async (track: Track, group?: DownloadGroupInfo, manifest?: Track[]): Promise<AuthResult> => {
     if (!downloadsAvailable()) {
       return { ok: false, error: "Downloads are available in the mobile app only." };
     }
@@ -3796,7 +4088,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: permission.error || "Storage permission not granted." };
     }
     if (group) {
-      await downloadCollections.registerGroup(group, [track]);
+      if (manifest?.length) await downloadCollections.registerGroup(group, manifest);
+      await downloadCollections.registerGroup(group, [track], true, true);
     }
     const result = await downloadManager.enqueue([track], group);
     if (result.unavailable.length > 0) {
@@ -3809,6 +4102,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!downloadManager.canRetry(id)) return false;
     void ensureDownloadPermission().then(permission => { if (permission.ok) downloadManager.retry(id); });
     return true;
+  };
+  const retryDownloads = (ids: string[]) => {
+    const eligible = ids.filter(id => downloadManager.canRetry(id));
+    if (!eligible.length) return 0;
+    void ensureDownloadPermission().then(permission => { if (permission.ok) for (const id of eligible) downloadManager.retry(id); });
+    return eligible.length;
   };
   const cancelDownload = (id: string) => downloadManager.cancel(id);
   const clearFinishedDownloads = () => downloadManager.clearFinished();
@@ -3824,7 +4123,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       await downloadManager.remove(id);
       return;
     } catch {
-      // Fall through to a local-only cleanup so the UI never gets stuck.
+      // Keep verified records visible when public-file deletion fails.
+      return;
     }
     await downloadCollections.purgeTrack(id);
     offlineIdsRef.current = new Set([...offlineIdsRef.current].filter((item) => item !== id));
@@ -3844,6 +4144,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   };
 
   /** Explicit permanent delete; kept separate from membership removal. */
+  const deleteCollectionDownloads = async (groupId: string) => {
+    downloadManager.cancelGroup(groupId);
+    const collection = downloadCollections.getSnapshot().find(c => c.id === groupId);
+    if (!collection) return;
+    const ids = collection.trackIds.filter(id => downloadManager.hasCompleted(id) && !collection.excludedTrackIds?.includes(id));
+    const unshared = await downloadCollections.releaseCollection(groupId, ids);
+    for (const id of ids) { if (unshared.includes(id)) await downloadManager.remove(id); else await downloadManager.removeGroupCopy(id,groupId); }
+  };
   const deleteDownloadedAudio = async (track: Track) => {
     await removeDownload(track);
   };
@@ -4062,6 +4370,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (nativeEngineRef.current && ytPlayerRef.current === nativeEngineRef.current) {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
+      return;
+    }
     navigator.mediaSession.metadata = currentTrack
       ? new MediaMetadata({
           title: currentTrack.title,
@@ -4082,15 +4395,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (nativeEngineRef.current && ytPlayerRef.current === nativeEngineRef.current) return;
     navigator.mediaSession.playbackState = currentTrack ? (isPlaying ? "playing" : "paused") : "none";
   }, [isPlaying, currentTrack]);
 
+  const currentArtwork = downloadRecords.find(record => record.id === currentTrack?.id)?.localArtwork;
+  const displayCurrentTrack = currentTrack && currentArtwork ? { ...currentTrack, localArtwork: currentArtwork } : currentTrack;
   return (
     <PlayerContext.Provider
       value={{
-        currentTrack, isPlaying, queue, currentIndex,
+        currentTrack: displayCurrentTrack, isPlaying, queue, currentIndex,
         currentTime, duration, volume, isMuted,
-        isShuffle, isRepeat, isResolving,
+        isShuffle, isRepeat: isRepeat || repeatAll, repeatMode: repeatAll ? "all" : isRepeat ? "one" : "off", isResolving,
         user, likedSongIds, playlists, savedPlaylists, savedAlbums, savedPodcasts,
         lastPlayedPodcast, podcastHistory,
         followedArtists, theme, mobileExpanded, playbackRate, availableRates,
@@ -4101,7 +4417,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         djStyle: crossfadeSettings.djStyle, setDjStyle,
         djSeconds: crossfadeSettings.djSeconds, setDjSeconds,
         setPlaybackRate, setMobileExpanded, videoMode, setVideoMode, attachVideoHost, setAppQueue, moveQueueItem, playNext,
-        playTrack, playShuffledQueue, togglePlay, nextTrack, prevTrack,
+        playTrack, playShuffledQueue, togglePlay, nextTrack, prevTrack, getMiniSwipeTargets, commitMiniSwipe,
         seek, setVolume, toggleMute, toggleShuffle, toggleRepeat,
         selectSleepTimer, cancelSleepTimer,
         toggleLike, updateUser, addAvatarToCollection, removeAvatarFromCollection,
@@ -4115,9 +4431,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         downloadBatches, downloadOnline, playbackError, clearPlaybackError,
         downloadTestPlaylist: DOWNLOAD_TEST_PLAYLIST,
         downloadTestPlaylistVisible, hideDownloadTestPlaylist,
-        downloadTrack, downloadTracks, retryDownload, cancelDownload,
+        downloadTrack, downloadTracks, retryDownload, retryDownloads, cancelDownload,
         clearFinishedDownloads, removeTrackFromDownloadCollection,
-        deleteDownloadedAudio, removeDownload,
+        deleteDownloadedAudio, deleteCollectionDownloads, removeDownload,
         radioStation, radioStatus, radioError,
         playRadioStation, toggleRadioPlay, retryRadio, stopRadio, playNextRadio,
         signIn, signUp, signOut,

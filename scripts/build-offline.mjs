@@ -11,16 +11,23 @@
  * the working tree half-moved.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, realpathSync, lstatSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-// Park outside the project so type-checking and Turbopack never scan the
-// shelved route files while the static export builds.
-// Keep the temporary directory on the same volume so renames also work on Windows.
-const hold = mkdtempSync(path.join(path.dirname(root), ".shubhu-offline-"));
-
+// Park inside this project, in the ignored node_modules tree. This avoids
+// scanning parked TS files and never changes the surrounding directories.
+const hold = mkdtempSync(path.join(root, "node_modules", ".shubhu-offline-"));
+const realRoot = realpathSync(root);
+function assertWithinProject(target) {
+  const resolved = realpathSync(target);
+  const relative = path.relative(realRoot, resolved);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Unsafe temporary path: " + target);
+}
+assertWithinProject(hold);
+const nextDir = path.join(root, ".next");
+const savedNext = path.join(hold, "production-next");
 const SERVER_ENTRIES = [
   "src/app/api",
   "src/app/p/[token]/page.tsx",
@@ -37,29 +44,47 @@ const SERVER_ENTRIES = [
 ];
 
 const moved = [];
+let nextPrepared = false;
 const restore = () => {
-  for (const entry of moved.reverse()) {
+  // Restore every source regardless of build success. If any restore fails,
+  // retain the holding directory instead of risking loss of source files.
+  for (const entry of [...moved].reverse()) {
     if (!existsSync(entry.parked)) continue;
     mkdirSync(path.dirname(entry.original), { recursive: true });
     renameSync(entry.parked, entry.original);
   }
+  if (nextPrepared && existsSync(nextDir)) {
+    assertWithinProject(nextDir);
+    if (lstatSync(nextDir).isSymbolicLink()) throw new Error("Refusing to replace linked .next");
+    renameSync(nextDir, path.join(hold, "offline-next"));
+  }
+  if (existsSync(savedNext)) renameSync(savedNext, nextDir);
+  assertWithinProject(hold);
   rmSync(hold, { recursive: true, force: true });
 };
 
 let exitCode = 1;
 try {
   // Stale dev route types still point at the parked files; clear them first.
-  rmSync(path.join(root, ".next"), { recursive: true, force: true });
+  if (existsSync(nextDir)) {
+    assertWithinProject(nextDir);
+    if (lstatSync(nextDir).isSymbolicLink()) throw new Error("Refusing to move linked .next");
+    renameSync(nextDir, savedNext);
+  }
+  // Only remove build output if the original .next was safely parked (or
+  // absent). An early failure moving .next must not destroy the original.
+  nextPrepared = true;
   SERVER_ENTRIES.forEach((relative, index) => {
     const original = path.join(root, relative);
     if (!existsSync(original)) return;
     const parked = path.join(hold, `${index}-${path.basename(relative)}`);
+    assertWithinProject(original);
     renameSync(original, parked);
     moved.push({ original, parked });
   });
 
-  const nextBin = path.join(root, "node_modules", "next", "dist", "bin", "next");
-  const result = spawnSync(process.execPath, [nextBin, "build"], {
+  const nextBin = path.join(root, "scripts", "build-frontend.mjs");
+  const result = spawnSync(process.execPath, [nextBin], {
     cwd: root,
     stdio: "inherit",
     env: { ...process.env, OFFLINE_BUILD: "1", NEXT_PUBLIC_SHUBHU_BUNDLED: "1" },
@@ -75,5 +100,11 @@ const outIndex = path.join(root, "out", "index.html");
 if (!existsSync(outIndex)) {
   console.error("Offline build finished but out/index.html was not produced.");
   process.exit(1);
+}
+// Android init creates the platform resources from the Tauri template. Copy
+// the committed launcher variants before Gradle packages the generated project.
+const androidResources = path.join(root, "src-tauri", "gen", "android", "app", "src", "main", "res");
+if (existsSync(androidResources)) {
+  cpSync(path.join(root, "src-tauri", "icons", "android"), androidResources, { recursive: true });
 }
 console.log("Offline static bundle ready in out/");

@@ -1,26 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  callGemini,
+  geminiErrorResponse,
+  parseJsonArrayText,
+  type GeminiCallResult,
+} from "@/lib/gemini/geminiServer";
 
 interface TranslateRequestBody {
   songId?: string;
   lines?: string[];
 }
 
-interface GeminiGenerateContentResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        text?: string;
-      }>;
-    };
-  }>;
-  error?: {
-    code?: number;
-    message?: string;
-    status?: string;
-  };
-}
+const TRANSLATE_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
 
-async function requestTranslation(lines: string[], apiKey: string): Promise<{ parsed: string[] | null; status: number }> {
+async function requestTranslation(
+  lines: string[],
+  req: NextRequest,
+  attempt = 0,
+): Promise<GeminiCallResult> {
   const prompt = `You are a professional music lyric translator.
 You are given a JSON array of song lyric lines (which may be in Punjabi, Hindi, Urdu, Hinglish, Spanish, or other languages, or already English).
 Task: Translate every single line into natural, meaningful, poetic English.
@@ -30,60 +27,26 @@ Strict Rules:
 - Preserve the exact order and line count. The output MUST be a JSON array of exactly ${lines.length} strings.
 - Output format: return ONLY a raw JSON array of strings: ["line 1", "line 2", ...]. Do not include markdown codeblocks or explanations.`;
 
-  const model = "gemini-3.8-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
+  return callGemini({
+    req,
+    models: TRANSLATE_MODELS,
+    timeoutMs: 20_000,
+    cacheTtlMs: attempt === 0 ? 30 * 60 * 1000 : 0,
+    body: {
       contents: [
         {
           parts: [{ text: `${prompt}\n\nInput lines to translate:\n${JSON.stringify(lines)}` }],
         },
       ],
       generationConfig: {
-        temperature: 0.1,
+        temperature: attempt === 0 ? 0.1 : 0.25,
         responseMimeType: "application/json",
       },
-    }),
+    },
   });
-
-  if (!res.ok) {
-    return { parsed: null, status: res.status };
-  }
-
-  const data = (await res.json()) as GeminiGenerateContentResponse;
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-  if (!rawText) {
-    return { parsed: null, status: res.status };
-  }
-
-  try {
-    const jsonStr = rawText.replace(/^```json\s*|```$/g, "").trim();
-    const arr = JSON.parse(jsonStr) as string[];
-    if (Array.isArray(arr)) {
-      return { parsed: arr, status: res.status };
-    }
-  } catch {
-    // Parsing error
-  }
-
-  return { parsed: null, status: res.status };
 }
 
 export async function POST(req: NextRequest) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    console.log("English translation disabled: no API key");
-    return NextResponse.json({
-      translations: [],
-      error: "English translation disabled: no API key",
-    });
-  }
-
   let body: TranslateRequestBody;
   try {
     body = (await req.json()) as TranslateRequestBody;
@@ -98,14 +61,16 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    let { parsed, status } = await requestTranslation(lines, apiKey);
+    const first = await requestTranslation(lines, req);
+    if (!first.ok) return geminiErrorResponse(first);
+    let status = first.status;
+    const firstArray = parseJsonArrayText(first.text);
+    let parsed = Array.isArray(firstArray) ? (firstArray as string[]) : null;
 
-    // Check for failure or original script returned:
-    // If output is invalid or any non-English line was returned identically, retry once
+    // Retry once if invalid or if all non-ASCII lines were returned unchanged.
     let needsRetry = !parsed || parsed.length !== lines.length;
     if (!needsRetry && parsed) {
       const identicalCount = lines.filter((l, i) => l.trim().length > 0 && l.trim() === parsed?.[i]?.trim()).length;
-      // If all lines were returned identical and there are non-ASCII characters, retry
       const hasNonAscii = lines.some((l) => /[^\u0000-\u007F]/.test(l));
       if (hasNonAscii && identicalCount === lines.length) {
         needsRetry = true;
@@ -113,10 +78,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (needsRetry) {
-      const retryResult = await requestTranslation(lines, apiKey);
-      if (retryResult.parsed && retryResult.parsed.length === lines.length) {
-        parsed = retryResult.parsed;
-        status = retryResult.status;
+      const retry = await requestTranslation(lines, req, 1);
+      if (retry.ok) {
+        status = retry.status;
+        const retryArray = parseJsonArrayText(retry.text);
+        if (Array.isArray(retryArray) && retryArray.length === lines.length) {
+          parsed = retryArray as string[];
+        }
       }
     }
 
